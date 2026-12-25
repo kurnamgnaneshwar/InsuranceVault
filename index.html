@@ -925,10 +925,9 @@
 
     const appId = typeof __app_id !== "undefined" ? __app_id : "insurance-vault";
 
-    // Add ONLY your family's allowed Google email addresses here (lowercase)
-    const ALLOWED_EMAILS = [
-      "admin@gmail.com"
-    ];
+    // Only the Admin's Gmail is hardcoded here.
+    // All other family member Gmails are managed by the Admin inside the website ("Family & Security" tab).
+    const ADMIN_EMAIL = "admin@gmail.com";
 
     const MANUAL_FIREBASE_CONFIG = {
       apiKey: "AIzaSyA6P4fkDjjcyB7GFahsAf-XJJhBAcTvbRw",
@@ -962,15 +961,32 @@
         const policiesCol = (uid) => collection(db, "artifacts", appId, "users", uid, "policies");
         const membersCol = (uid) => collection(db, "artifacts", appId, "users", uid, "members");
 
+        function getAllowedEmails() {
+          const set = new Set([ADMIN_EMAIL.trim().toLowerCase()]);
+          try {
+            const raw = localStorage.getItem("familyMembers");
+            if (raw) {
+              const list = JSON.parse(raw);
+              if (Array.isArray(list)) {
+                list.forEach((m) => {
+                  if (m && m.email) set.add(String(m.email).trim().toLowerCase());
+                });
+              }
+            }
+          } catch {}
+          return set;
+        }
+
         return {
           auth,
-          allowedEmails: ALLOWED_EMAILS.map((e) => e.toLowerCase()),
+          adminEmail: ADMIN_EMAIL.trim().toLowerCase(),
+          getAllowedEmails,
           async signInWithGoogle() {
             const cred = await signInWithPopup(auth, provider);
-            const email = String(cred.user?.email || "").toLowerCase();
-            if (!ALLOWED_EMAILS.map((e) => e.toLowerCase()).includes(email)) {
+            const email = String(cred.user?.email || "").trim().toLowerCase();
+            if (!getAllowedEmails().has(email)) {
               await fbSignOut(auth);
-              throw new Error(`Access denied for ${email}. Only allowed family Google accounts can sign in.`);
+              throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
             }
             return cred.user;
           },
@@ -1061,7 +1077,7 @@
         const BACKUP_PREFIX = "INSURANCEVAULT_BACKUP::";
         const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
         const DEFAULT_MEMBERS = [
-          { id: "m-admin", name: "Admin", email: "admin@gmail.com", role: "admin", pin: "1234" },
+          { id: "m-admin", name: "Admin", email: "Kurnamgnaneshwar@gmail.com", role: "admin", pin: "1234" },
           { id: "m-member", name: "Family Member", email: "member@gmail.com", role: "member", pin: "1234" }
         ];
 
@@ -1553,42 +1569,51 @@
           $("app-shell").classList.add("hidden");
           $("auth-screen").classList.remove("hidden");
         }
+
         const googleBtn = $("btn-google-signin");
         if (googleBtn) {
           googleBtn.addEventListener("click", async () => {
             const errEl = $("google-login-error");
-        const loginForm = $("login-form");
-        if (loginForm) {
-          loginForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            attemptLogin($("login-email").value, $("login-pin").value);
-          });
-        }
-
-        const setupForm = $("setup-form");
-        if (setupForm) {
-          setupForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const fb = $("setup-feedback");
-            const name = $("setup-name").value.trim();
-            const email = $("setup-email").value.trim().toLowerCase();
-            const pin = $("setup-pin").value.trim();
-            const confirm = $("setup-pin-confirm").value.trim();
-
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-              return showBanner(fb, "Please enter a valid Gmail address.", "err");
+            errEl.classList.add("hidden");
+            if (!cloudSync) {
+              cloudSync = await window.__ivCloudReady;
             }
-            if (!/^\d{4,6}$/.test(pin)) return showBanner(fb, "PIN must be 4 to 6 digits.", "err");
-            if (pin !== confirm) return showBanner(fb, "PIN and confirmation do not match.", "err");
+            if (!cloudSync || !cloudSync.signInWithGoogle) {
+              return showBanner(errEl, "Firebase Auth is not ready yet. Please refresh and try again.", "err");
+            }
+            googleBtn.disabled = true;
+            const oldText = googleBtn.textContent;
+            googleBtn.textContent = "Signing in...";
+            try {
+              const user = await cloudSync.signInWithGoogle();
+              const email = String(user.email || "").trim().toLowerCase();
+              const isConfiguredAdmin = email === cloudSync.adminEmail;
+              const existingMember = state.members.find((m) => String(m.email).toLowerCase() === email);
+              const role = isConfiguredAdmin ? "admin" : (existingMember ? existingMember.role : "member");
+              const name = user.displayName || (existingMember ? existingMember.name : email.split("@")[0]);
 
-            const idx = state.members.findIndex((m) => m.email.toLowerCase() === email);
-            const rec = { id: idx >= 0 ? state.members[idx].id : `m-${Date.now()}`, name, email, role: "admin", pin };
-            if (idx >= 0) state.members[idx] = rec;
-            else state.members.push(rec);
-
-            persistAll();
-            showBanner(fb, "Saved! Signing you in...", "ok");
-            attemptLogin(email, pin);
+              state.session = {
+                name,
+                email,
+                role,
+                expiresAt: Date.now() + SESSION_TTL_MS
+              };
+              safeWriteJSON(KEYS.session, state.session);
+              try { localStorage.setItem(SESSION_KEY, JSON.stringify(state.session)); } catch {}
+              syncWindowNameBackup();
+              attachCloudSync();
+              enterApp();
+              toast(`Welcome, ${name}!`, "success");
+            } catch (err) {
+              const code = err?.code || "";
+              const msg = code === "auth/unauthorized-domain"
+                ? "Domain not authorized. Add kurnamgnaneshwar.github.io in Firebase Console → Authentication → Settings → Authorized domains."
+                : (err?.message || "Google Sign-In failed. Please try again.");
+              showBanner(errEl, msg, "err");
+            } finally {
+              googleBtn.disabled = false;
+              googleBtn.textContent = oldText;
+            }
           });
         }
 
@@ -2303,35 +2328,6 @@
           lines.push("END:VCALENDAR");
           return lines.join("\r\n");
         }
-
-        $("login-form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          attemptLogin($("login-email").value, $("login-pin").value);
-        });
-
-        $("setup-form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const fb = $("setup-feedback");
-          const name = $("setup-name").value.trim();
-          const email = $("setup-email").value.trim().toLowerCase();
-          const pin = $("setup-pin").value.trim();
-          const confirm = $("setup-pin-confirm").value.trim();
-
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-            return showBanner(fb, "Please enter a valid Gmail address.", "err");
-          }
-          if (!/^\d{4,6}$/.test(pin)) return showBanner(fb, "PIN must be 4 to 6 digits.", "err");
-          if (pin !== confirm) return showBanner(fb, "PIN and confirmation do not match.", "err");
-
-          const idx = state.members.findIndex((m) => m.email.toLowerCase() === email);
-          const rec = { id: idx >= 0 ? state.members[idx].id : `m-${Date.now()}`, name, email, role: "admin", pin };
-          if (idx >= 0) state.members[idx] = rec;
-          else state.members.push(rec);
-
-          persistAll();
-          showBanner(fb, "Saved! Signing you in...", "ok");
-          attemptLogin(email, pin);
-        });
 
         function isPolicyFormDirty() {
           if ($("modal-policy").classList.contains("hidden")) return false;
