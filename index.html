@@ -2686,7 +2686,10 @@
         });
 
         const activeSess = readPersistentSession() || state.session;
-        if (activeSess && state.members.some((m) => m.email.toLowerCase() === String(activeSess.email).toLowerCase())) {
+        const activeEmail = activeSess ? String(activeSess.email || "").trim().toLowerCase() : "";
+        const isAllowedAdmin = activeEmail === "kurnamgnaneshwar@gmail.com";
+        const isListedMember = state.members.some((m) => String(m.email || "").trim().toLowerCase() === activeEmail);
+        if (activeSess && activeEmail && (isAllowedAdmin || isListedMember)) {
           state.session = activeSess;
           enterApp();
         }
