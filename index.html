@@ -1528,6 +1528,17 @@
           renderAll();
         }
 
+        function switchTab(tabName) {
+          state.activeTab = tabName || "policies";
+          document.querySelectorAll(".tab-btn").forEach((b) => {
+            b.classList.toggle("active", b.dataset.tab === state.activeTab);
+          });
+          ["policies", "reminders", "family"].forEach((t) => {
+            const sec = $(`tab-${t}`);
+            if (sec) sec.classList.toggle("hidden", t !== state.activeTab);
+          });
+        }
+
         function signOut() {
           state.session = null;
           if (inactivityTimer) clearTimeout(inactivityTimer);
@@ -1546,38 +1557,38 @@
         if (googleBtn) {
           googleBtn.addEventListener("click", async () => {
             const errEl = $("google-login-error");
-            errEl.classList.add("hidden");
-            googleBtn.disabled = true;
-            googleBtn.textContent = "Signing in...";
-            try {
-              const client = await window.__ivCloudReady;
-              if (!client) throw new Error("Firebase is not ready. Please refresh and try again.");
-              cloudSync = client;
-              const user = await client.signInWithGoogle();
-              const email = String(user.email || "").toLowerCase();
-              const name = user.displayName || email.split("@")[0];
-              state.session = {
-                name,
-                email,
-                role: "admin",
-                expiresAt: Date.now() + SESSION_TTL_MS
-              };
-              safeWriteJSON(KEYS.session, state.session);
-              try { localStorage.setItem(SESSION_KEY, JSON.stringify(state.session)); } catch {}
-              syncWindowNameBackup();
-              enterApp();
-              toast(`Welcome, ${name}!`, "success");
-            } catch (err) {
-              const msg = err?.code === "auth/popup-closed-by-user"
-                ? "Popup was closed. Please allow popups for this site and try again."
-                : err?.code === "auth/unauthorized-domain"
-                ? "Domain not authorized. Add kurnamgnaneshwar.github.io in Firebase Console → Authentication → Settings → Authorized domains."
-                : (err.message || "Google Sign-In failed.");
-              showBanner(errEl, msg, "err");
-            } finally {
-              googleBtn.disabled = false;
-              googleBtn.textContent = "Sign in with Google";
+        const loginForm = $("login-form");
+        if (loginForm) {
+          loginForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            attemptLogin($("login-email").value, $("login-pin").value);
+          });
+        }
+
+        const setupForm = $("setup-form");
+        if (setupForm) {
+          setupForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const fb = $("setup-feedback");
+            const name = $("setup-name").value.trim();
+            const email = $("setup-email").value.trim().toLowerCase();
+            const pin = $("setup-pin").value.trim();
+            const confirm = $("setup-pin-confirm").value.trim();
+
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+              return showBanner(fb, "Please enter a valid Gmail address.", "err");
             }
+            if (!/^\d{4,6}$/.test(pin)) return showBanner(fb, "PIN must be 4 to 6 digits.", "err");
+            if (pin !== confirm) return showBanner(fb, "PIN and confirmation do not match.", "err");
+
+            const idx = state.members.findIndex((m) => m.email.toLowerCase() === email);
+            const rec = { id: idx >= 0 ? state.members[idx].id : `m-${Date.now()}`, name, email, role: "admin", pin };
+            if (idx >= 0) state.members[idx] = rec;
+            else state.members.push(rec);
+
+            persistAll();
+            showBanner(fb, "Saved! Signing you in...", "ok");
+            attemptLogin(email, pin);
           });
         }
 
