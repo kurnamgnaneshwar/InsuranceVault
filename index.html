@@ -525,44 +525,15 @@
         </div>
       </div>
 
-      <form id="login-form" style="display:flex; flex-direction:column; gap:12px;">
-        <div>
-          <label class="label" for="login-email">Registered Gmail Address</label>
-          <input id="login-email" type="email" class="input" placeholder="you@gmail.com" autocomplete="email" required />
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <button id="btn-google-signin" type="button" class="btn btn-primary" style="width:100%; padding:11px 16px;">
+          Sign in with Google
+        </button>
+        <div id="google-login-error" class="banner banner-err hidden"></div>
+        <div style="font-size:12px; color:var(--text-muted); text-align:center;">
+          Private family vault. Only authorized Google accounts can access policies.
         </div>
-        <div>
-          <label class="label" for="login-pin">Vault PIN (4–6 digits)</label>
-          <input id="login-pin" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="Enter PIN" autocomplete="current-password" required />
-        </div>
-        <div id="login-error" class="banner banner-err hidden"></div>
-        <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
-      </form>
-
-      <details class="setup-details">
-        <summary>First-Time Setup: Add Gmail &amp; Set PIN</summary>
-        <form id="setup-form" style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
-          <div>
-            <label class="label" for="setup-name">Your Name</label>
-            <input id="setup-name" type="text" class="input" placeholder="e.g., Kiran Rao" required />
-          </div>
-          <div>
-            <label class="label" for="setup-email">Your Gmail Address</label>
-            <input id="setup-email" type="email" class="input" placeholder="you@gmail.com" required />
-          </div>
-          <div class="form-grid">
-            <div>
-              <label class="label" for="setup-pin">Set PIN (4–6 digits)</label>
-              <input id="setup-pin" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="4–6 digits" required />
-            </div>
-            <div>
-              <label class="label" for="setup-pin-confirm">Confirm PIN</label>
-              <input id="setup-pin-confirm" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="Re-enter PIN" required />
-            </div>
-          </div>
-          <div id="setup-feedback" class="banner hidden"></div>
-          <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">Save Admin Gmail &amp; Sign In</button>
-        </form>
-      </details>
+      </div>
     </div>
   </section>
 
@@ -936,7 +907,13 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut as fbSignOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import {
       getFirestore,
       doc,
@@ -947,6 +924,11 @@
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== "undefined" ? __app_id : "insurance-vault";
+
+    // Add ONLY your family's allowed Google email addresses here (lowercase)
+    const ALLOWED_EMAILS = [
+      "admin@gmail.com"
+    ];
 
     const MANUAL_FIREBASE_CONFIG = {
       apiKey: "AIzaSyA6P4fkDjjcyB7GFahsAf-XJJhBAcTvbRw",
@@ -975,25 +957,34 @@
         const app = initializeApp(cfg);
         const auth = getAuth(app);
         const db = getFirestore(app);
+        const provider = new GoogleAuthProvider();
 
-        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-
-        const user = auth.currentUser;
-        if (!user) return null;
-
-        const userId = user.uid;
-        const policiesCol = () => collection(db, "artifacts", appId, "users", userId, "policies");
-        const membersCol = () => collection(db, "artifacts", appId, "users", userId, "members");
+        const policiesCol = (uid) => collection(db, "artifacts", appId, "users", uid, "policies");
+        const membersCol = (uid) => collection(db, "artifacts", appId, "users", uid, "members");
 
         return {
-          userId,
+          auth,
+          allowedEmails: ALLOWED_EMAILS.map((e) => e.toLowerCase()),
+          async signInWithGoogle() {
+            const cred = await signInWithPopup(auth, provider);
+            const email = String(cred.user?.email || "").toLowerCase();
+            if (!ALLOWED_EMAILS.map((e) => e.toLowerCase()).includes(email)) {
+              await fbSignOut(auth);
+              throw new Error(`Access denied for ${email}. Only allowed family Google accounts can sign in.`);
+            }
+            return cred.user;
+          },
+          async signOutGoogle() {
+            await fbSignOut(auth);
+          },
+          onAuth(cb) {
+            return onAuthStateChanged(auth, cb);
+          },
           subscribePolicies(onData, onError) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return () => {};
             return onSnapshot(
-              policiesCol(),
+              policiesCol(uid),
               (snap) => {
                 const items = [];
                 snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
@@ -1003,8 +994,10 @@
             );
           },
           subscribeMembers(onData, onError) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return () => {};
             return onSnapshot(
-              membersCol(),
+              membersCol(uid),
               (snap) => {
                 const items = [];
                 snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
@@ -1014,19 +1007,27 @@
             );
           },
           async savePolicy(policy) {
-            const ref = doc(db, "artifacts", appId, "users", userId, "policies", policy.id);
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policy.id);
             await setDoc(ref, policy, { merge: true });
           },
           async removePolicy(policyId) {
-            const ref = doc(db, "artifacts", appId, "users", userId, "policies", policyId);
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policyId);
             await deleteDoc(ref);
           },
           async saveMember(member) {
-            const ref = doc(db, "artifacts", appId, "users", userId, "members", member.id);
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "members", member.id);
             await setDoc(ref, member, { merge: true });
           },
           async removeMember(memberId) {
-            const ref = doc(db, "artifacts", appId, "users", userId, "members", memberId);
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "members", memberId);
             await deleteDoc(ref);
           }
         };
@@ -1530,6 +1531,9 @@
         function signOut() {
           state.session = null;
           if (inactivityTimer) clearTimeout(inactivityTimer);
+          if (cloudSync && cloudSync.signOutGoogle) {
+            cloudSync.signOutGoogle().catch(() => {});
+          }
           try {
             localStorage.removeItem(KEYS.session);
             localStorage.removeItem(SESSION_KEY);
@@ -1537,16 +1541,43 @@
           syncWindowNameBackup();
           $("app-shell").classList.add("hidden");
           $("auth-screen").classList.remove("hidden");
-          $("login-pin").value = "";
         }
-
-        function switchTab(tabName) {
-          state.activeTab = tabName;
-          document.querySelectorAll(".tab-btn").forEach((b) => {
-            b.classList.toggle("active", b.dataset.tab === tabName);
-          });
-          ["policies", "reminders", "family"].forEach((t) => {
-            $(`tab-${t}`).classList.toggle("hidden", t !== tabName);
+        const googleBtn = $("btn-google-signin");
+        if (googleBtn) {
+          googleBtn.addEventListener("click", async () => {
+            const errEl = $("google-login-error");
+            errEl.classList.add("hidden");
+            googleBtn.disabled = true;
+            googleBtn.textContent = "Signing in...";
+            try {
+              const client = await window.__ivCloudReady;
+              if (!client) throw new Error("Firebase is not ready. Please refresh and try again.");
+              cloudSync = client;
+              const user = await client.signInWithGoogle();
+              const email = String(user.email || "").toLowerCase();
+              const name = user.displayName || email.split("@")[0];
+              state.session = {
+                name,
+                email,
+                role: "admin",
+                expiresAt: Date.now() + SESSION_TTL_MS
+              };
+              safeWriteJSON(KEYS.session, state.session);
+              try { localStorage.setItem(SESSION_KEY, JSON.stringify(state.session)); } catch {}
+              syncWindowNameBackup();
+              enterApp();
+              toast(`Welcome, ${name}!`, "success");
+            } catch (err) {
+              const msg = err?.code === "auth/popup-closed-by-user"
+                ? "Popup was closed. Please allow popups for this site and try again."
+                : err?.code === "auth/unauthorized-domain"
+                ? "Domain not authorized. Add kurnamgnaneshwar.github.io in Firebase Console → Authentication → Settings → Authorized domains."
+                : (err.message || "Google Sign-In failed.");
+              showBanner(errEl, msg, "err");
+            } finally {
+              googleBtn.disabled = false;
+              googleBtn.textContent = "Sign in with Google";
+            }
           });
         }
 
