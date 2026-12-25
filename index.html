@@ -795,7 +795,7 @@
           </div>
           <div>
             <label class="label" for="p-reminder-email">Reminder Gmails (comma-separated)</label>
-            <input id="p-reminder-email" type="text" class="input" placeholder="Kurnamgnaneshwar@gmail.com, member@gmail.com" />
+            <input id="p-reminder-email" type="text" class="input" placeholder="admin@gmail.com, member@gmail.com" />
           </div>
           <div>
             <label class="label" for="p-sum">Sum Insured / Assured (₹)</label>
@@ -1095,7 +1095,7 @@
             category: "Health",
             insurer: "HDFC ERGO Optima Secure",
             policyNumber: "2950-8841-4821",
-            reminderEmail: "Kurnamgnaneshwar@gmail.com, member@gmail.com",
+            reminderEmail: "admin@gmail.com, member@gmail.com",
             sumAssured: 1500000,
             premium: 24800,
             frequency: "Annual",
@@ -1131,7 +1131,7 @@
             category: "Term Life",
             insurer: "ICICI Prudential iProtect Smart",
             policyNumber: "1948-2201-7743",
-            reminderEmail: "Kurnamgnaneshwar@gmail.com",
+            reminderEmail: "admin@gmail.com",
             sumAssured: 10000000,
             premium: 16200,
             frequency: "Annual",
@@ -2221,8 +2221,7 @@
             toast(`PDF attached (extraction skipped: ${err.message}).`, "warning");
           }
         }
-
-        async function syncPolicyToGoogleSheet(policy) {
+        async function syncPolicyToGoogleSheet(policy, action = "upsert") {
           const url = String(localStorage.getItem(KEYS.webhook) || state.webhookUrl || "").trim();
           if (!url || !url.includes("/exec")) return false;
           try {
@@ -2231,6 +2230,7 @@
               mode: "no-cors",
               headers: { "Content-Type": "text/plain;charset=utf-8" },
               body: JSON.stringify({
+                action,
                 holderName: policy.holderName || "",
                 category: policy.category || "",
                 insurer: policy.insurer || "",
@@ -2277,7 +2277,7 @@
             expiryDate: isoOffset(7),
             premium: 1000,
             helpline: "1800-000-0000",
-            reminderEmail: state.session ? state.session.email : "Kurnamgnaneshwar@gmail.com"
+            reminderEmail: state.session ? state.session.email : "admin@gmail.com"
           });
           showBanner(
             status,
@@ -2592,6 +2592,7 @@
           if (btn.dataset.delPolicy) {
             if (!isAdmin()) return toast("Admin access required.", "warning");
             const id = btn.dataset.delPolicy;
+            const deletedPolicy = state.policies.find((x) => x.id === id);
             state.policies = state.policies.filter((x) => x.id !== id);
             await removePdf(id);
             persistAll();
@@ -2599,6 +2600,11 @@
             $("modal-detail").classList.add("hidden");
             renderAll();
             toast("Policy deleted.", "info");
+            if (deletedPolicy && state.webhookUrl && state.webhookUrl.includes("/exec")) {
+              syncPolicyToGoogleSheet(deletedPolicy, "delete").then((ok) => {
+                if (ok) toast("Removed policy from Google Sheet.", "info");
+              });
+            }
             return;
           }
           if (btn.dataset.delMember) {
