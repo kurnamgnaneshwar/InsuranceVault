@@ -792,13 +792,17 @@
 
       <!-- TAB 2: REMINDERS & GOOGLE SHEET WEBHOOK SYNC -->
       <section id="tab-reminders" class="hidden">
-        <div class="card" style="margin-bottom:14px;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+        <div id="admin-webhook-card" class="card" style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
             <div>
-              <div style="font-weight:800; font-size:15.5px;">Google Sheet Webhook URL (/exec)</div>
-              <div style="font-size:12.5px; color:var(--text-muted);">Every added or edited policy automatically posts to this URL for automated background Gmail reminders.</div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span style="font-weight:800; font-size:15.5px;">Google Sheet Auto-Sync</span>
+                <span id="webhook-conn-badge" class="badge badge-green">Connected ✓</span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">Policies sync automatically on add, edit, and delete. Use manual sync below anytime as a backup.</div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="btn-sync-all-webhook" type="button" class="btn btn-success-soft btn-sm">Sync All Policies to Sheet</button>
               <button id="btn-export-csv" type="button" class="btn btn-soft btn-sm">
                 <svg width="14" height="14"><use href="#i-download"/></svg> Export Sheet CSV (A–I)
               </button>
@@ -809,12 +813,15 @@
               </label>
             </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input id="webhook-url-input" type="url" class="input" style="flex:1; min-width:240px;" placeholder="https://script.google.com/macros/s/.../exec" />
-            <button id="btn-save-webhook" type="button" class="btn btn-primary btn-sm">Save URL</button>
-            <button id="btn-test-webhook" type="button" class="btn btn-indigo-soft btn-sm">Test Sync (Send Sample Row)</button>
-            <button id="btn-sync-all-webhook" type="button" class="btn btn-success-soft btn-sm">Sync All Policies to Sheet</button>
-          </div>
+
+          <details style="margin-top:12px; border-top:1px solid var(--border); padding-top:10px;">
+            <summary style="cursor:pointer; font-size:12.5px; font-weight:700; color:var(--primary); user-select:none;">Advanced: Configure Webhook URL (/exec) &amp; Test Sync</summary>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+              <input id="webhook-url-input" type="url" class="input" style="flex:1; min-width:240px;" placeholder="https://script.google.com/macros/s/.../exec" />
+              <button id="btn-save-webhook" type="button" class="btn btn-primary btn-sm">Save URL</button>
+              <button id="btn-test-webhook" type="button" class="btn btn-indigo-soft btn-sm">Test Sync (Send Sample Row)</button>
+            </div>
+          </details>
           <div id="webhook-status" class="banner hidden" style="margin-top:10px;"></div>
         </div>
 
@@ -835,21 +842,11 @@
       <section id="tab-family" class="hidden">
         <div id="family-banner" class="banner hidden" style="margin-bottom:14px;"></div>
 
-        <div class="card" style="margin-bottom:14px;">
-          <div style="font-weight:800; font-size:15.5px; margin-bottom:4px;">Google Sheet Webhook URL (/exec)</div>
-          <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:10px;">Mirrored from Reminders tab. Stored locally under <code class="mono">sheetWebhookUrl</code>.</div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input id="webhook-url-input-mirror" type="url" class="input" style="flex:1; min-width:240px;" placeholder="https://script.google.com/macros/s/.../exec" />
-            <button id="btn-save-webhook-mirror" type="button" class="btn btn-primary btn-sm">Save URL</button>
-            <button id="btn-test-webhook-mirror" type="button" class="btn btn-indigo-soft btn-sm">Test Sync</button>
-          </div>
-          <div id="webhook-status-mirror" class="banner hidden" style="margin-top:10px;"></div>
-        </div>
-
-        <div class="grid-2" style="margin-bottom:14px;">
-          <div class="card">
-            <div style="font-weight:800; font-size:15.5px; margin-bottom:12px;">Add / Update Family Member</div>
-            <form id="member-form" style="display:flex; flex-direction:column; gap:10px;">
+        <div id="admin-member-card" class="card" style="margin-bottom:14px;">
+          <div style="font-weight:800; font-size:15.5px; margin-bottom:4px;">Add / Update Family Member</div>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:12px;">Family members added here can sign in with Google from any phone or browser.</div>
+          <form id="member-form" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="form-grid">
               <div>
                 <label class="label" for="m-name">Full Name</label>
                 <input id="m-name" type="text" class="input" placeholder="e.g., Priya Sharma" required />
@@ -858,44 +855,19 @@
                 <label class="label" for="m-email">Gmail Address</label>
                 <input id="m-email" type="email" class="input" placeholder="priya@gmail.com" required />
               </div>
-              <div class="form-grid">
-                <div>
-                  <label class="label" for="m-role">Role</label>
-                  <select id="m-role" class="select">
-                    <option value="member">Member (Read-Only)</option>
-                    <option value="admin">Admin (Full Access)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="label" for="m-pin">Optional PIN (4–6 digits)</label>
-                  <input id="m-pin" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="Uses Vault PIN if blank" />
-                </div>
+            </div>
+            <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+              <div style="flex:1; min-width:200px;">
+                <label class="label" for="m-role">Role</label>
+                <select id="m-role" class="select">
+                  <option value="member">Member (Read-Only)</option>
+                  <option value="admin">Admin (Full Access)</option>
+                </select>
               </div>
               <button id="btn-add-member" type="submit" class="btn btn-primary btn-sm">Save to Allowlist</button>
-              <div id="member-readonly-note" class="hidden" style="font-size:12px; color:var(--text-muted);">Only Admins can add or remove family members.</div>
-            </form>
-          </div>
-
-          <div class="card">
-            <div style="font-weight:800; font-size:15.5px; margin-bottom:12px;">Change Vault PIN</div>
-            <form id="pin-form" style="display:flex; flex-direction:column; gap:10px;">
-              <div>
-                <label class="label" for="pin-current">Current Vault PIN</label>
-                <input id="pin-current" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="Enter current PIN" required />
-              </div>
-              <div class="form-grid">
-                <div>
-                  <label class="label" for="pin-new">New PIN (4–6 digits)</label>
-                  <input id="pin-new" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="New PIN" required />
-                </div>
-                <div>
-                  <label class="label" for="pin-confirm">Confirm New PIN</label>
-                  <input id="pin-confirm" type="password" class="input" inputmode="numeric" minlength="4" maxlength="6" placeholder="Confirm PIN" required />
-                </div>
-              </div>
-              <button id="btn-update-pin" type="submit" class="btn btn-soft btn-sm">Update Vault PIN</button>
-            </form>
-          </div>
+            </div>
+            <div id="member-readonly-note" class="hidden" style="font-size:12px; color:var(--text-muted);">Only Admins can add or remove family members.</div>
+          </form>
         </div>
 
         <div class="table-wrap">
@@ -905,7 +877,6 @@
                 <th>Name</th>
                 <th>Registered Gmail</th>
                 <th>Role</th>
-                <th>PIN Mode</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -1779,8 +1750,14 @@
         }
 
         function syncWebhookInputs() {
-          $("webhook-url-input").value = state.webhookUrl || "";
-          $("webhook-url-input-mirror").value = state.webhookUrl || "";
+          const input = $("webhook-url-input");
+          if (input) input.value = state.webhookUrl || "";
+          const badge = $("webhook-conn-badge");
+          if (badge) {
+            const ok = Boolean(state.webhookUrl && state.webhookUrl.includes("/exec"));
+            badge.textContent = ok ? "Connected ✓" : "Not Connected";
+            badge.className = `badge ${ok ? "badge-green" : "badge-amber"}`;
+          }
         }
 
         function enterApp() {
@@ -1791,6 +1768,10 @@
           badge.textContent = isAdmin() ? "Admin" : "Member";
           badge.className = `badge ${isAdmin() ? "badge-indigo" : "badge-neutral"}`;
           $("btn-add-policy").classList.toggle("hidden", !isAdmin());
+          const adminWebhookCard = $("admin-webhook-card");
+          if (adminWebhookCard) adminWebhookCard.classList.toggle("hidden", !isAdmin());
+          const adminMemberCard = $("admin-member-card");
+          if (adminMemberCard) adminMemberCard.classList.toggle("hidden", !isAdmin());
           $("btn-add-member").disabled = !isAdmin();
           $("member-readonly-note").classList.toggle("hidden", isAdmin());
           syncWebhookInputs();
@@ -2047,7 +2028,6 @@
               <td><strong>${esc(m.name)}</strong></td>
               <td class="mono">${esc(m.email)}</td>
               <td><span class="badge ${m.role === "admin" ? "badge-indigo" : "badge-neutral"}">${esc(m.role)}</span></td>
-              <td><code class="mono">${m.pin ? "Custom PIN" : "Vault PIN"}</code></td>
               <td>
                 ${isAdmin() && state.members.length > 1
                   ? `<button type="button" class="btn btn-danger-soft btn-sm" data-del-member="${esc(m.id)}">Remove</button>`
@@ -2890,8 +2870,6 @@
 
         $("btn-save-webhook").addEventListener("click", () => handleSaveWebhook("webhook-url-input", "webhook-status"));
         $("btn-test-webhook").addEventListener("click", () => handleTestWebhook("webhook-url-input", "webhook-status"));
-        $("btn-save-webhook-mirror").addEventListener("click", () => handleSaveWebhook("webhook-url-input-mirror", "webhook-status-mirror"));
-        $("btn-test-webhook-mirror").addEventListener("click", () => handleTestWebhook("webhook-url-input-mirror", "webhook-status-mirror"));
 
         $("btn-sync-all-webhook").addEventListener("click", async () => {
           const status = $("webhook-status");
@@ -2962,13 +2940,11 @@
           const name = $("m-name").value.trim();
           const email = $("m-email").value.trim().toLowerCase();
           const role = $("m-role").value;
-          const pin = $("m-pin").value.trim();
 
           if (!email.includes("@")) return showBanner(banner, "Enter a valid Gmail address.", "err");
-          if (pin && !/^\d{4,6}$/.test(pin)) return showBanner(banner, "Optional PIN must be 4 to 6 digits.", "err");
 
           const idx = state.members.findIndex((m) => m.email.toLowerCase() === email);
-          const rec = { id: idx >= 0 ? state.members[idx].id : `m-${Date.now()}`, name, email, role, pin };
+          const rec = { id: idx >= 0 ? state.members[idx].id : `m-${Date.now()}`, name, email, role, pin: "" };
           if (idx >= 0) state.members[idx] = rec;
           else state.members.push(rec);
 
@@ -2977,29 +2953,6 @@
           e.target.reset();
           renderMembers();
           showBanner(banner, `${idx >= 0 ? "Updated" : "Added"} ${email} (${role}).`, "ok");
-        });
-
-        $("pin-form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const banner = $("family-banner");
-          const cur = $("pin-current").value.trim();
-          const nw = $("pin-new").value.trim();
-          const cf = $("pin-confirm").value.trim();
-
-          if (cur !== state.vaultPin) {
-            return showBanner(banner, "Current Vault PIN is incorrect.", "err");
-          }
-          if (!/^\d{4,6}$/.test(nw)) {
-            return showBanner(banner, "New PIN must be 4 to 6 digits.", "err");
-          }
-          if (nw !== cf) {
-            return showBanner(banner, "New PIN and Confirm PIN do not match.", "err");
-          }
-
-          state.vaultPin = nw;
-          persistAll();
-          e.target.reset();
-          showBanner(banner, "Vault PIN updated successfully.", "ok");
         });
 
         document.addEventListener("click", async (e) => {
