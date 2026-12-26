@@ -1182,6 +1182,7 @@
         const policiesCol = () => collection(db, "vaults", "family", "policies");
         const membersCol = () => collection(db, "vaults", "family", "members");
         const memberDoc = (email) => doc(db, "vaults", "family", "members", String(email).trim().toLowerCase());
+        const settingsDoc = () => doc(db, "vaults", "family", "settings", "config");
         const admin = ADMIN_EMAIL.trim().toLowerCase();
 
         function getAllowedEmails() {
@@ -1271,10 +1272,25 @@
           async removeMember(memberIdOrEmail) {
             if (!auth.currentUser) return;
             await deleteDoc(memberDoc(memberIdOrEmail));
+          },
+          subscribeSettings(onData, onError) {
+            if (!auth.currentUser) return () => {};
+            return onSnapshot(
+              settingsDoc(),
+              (snap) => {
+                if (snap.exists()) onData(snap.data() || {});
+              },
+              (err) => onError && onError(err)
+            );
+          },
+          async saveSettings(settings) {
+            if (!auth.currentUser) return;
+            await setDoc(settingsDoc(), settings, { merge: true });
           }
         };
       } catch (err) {
         console.warn("Firebase init skipped:", err);
+        window.__ivCloudError = err;
         return null;
       }
     }
@@ -1302,6 +1318,7 @@
         const DRAFT_KEY = "iv_policy_draft_v1";
         const BACKUP_PREFIX = "INSURANCEVAULT_BACKUP::";
         const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+        const DEFAULT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzVAHIOEJFTE9tAdXIuN0VlR5OvSgINBoS6utN2AZlhFlUfZTq2wDGJbcTX-ZLvcy3GBQ/exec";
         const DEFAULT_MEMBERS = [
           { id: "m-admin", name: "Admin", email: "Kurnamgnaneshwar@gmail.com", role: "admin", pin: "1234" },
           { id: "m-member", name: "Family Member", email: "member@gmail.com", role: "member", pin: "1234" }
@@ -1498,7 +1515,7 @@
           policies: safeReadJSON(KEYS.policies, DEFAULT_POLICIES),
           vaultPin: localStorage.getItem(KEYS.pin) || "1234",
           session: restoredSession || safeReadJSON(KEYS.session, null),
-          webhookUrl: localStorage.getItem(KEYS.webhook) || "",
+          webhookUrl: localStorage.getItem(KEYS.webhook) || DEFAULT_WEBHOOK_URL,
           maskNumbers: true,
           activeTab: "policies",
           search: "",
@@ -1550,6 +1567,18 @@
                 if (state.session) renderMembers();
               },
               (err) => console.warn("Member sync error:", err)
+            );
+
+            client.subscribeSettings(
+              (cfg) => {
+                if (typeof cfg.webhookUrl === "string" && cfg.webhookUrl.trim()) {
+                  state.webhookUrl = cfg.webhookUrl.trim();
+                  try { localStorage.setItem(KEYS.webhook, state.webhookUrl); } catch {}
+                  syncWindowNameBackup();
+                  syncWebhookInputs();
+                }
+              },
+              (err) => console.warn("Settings sync error:", err)
             );
           });
         }
@@ -1801,14 +1830,27 @@
           googleBtn.addEventListener("click", async () => {
             const errEl = $("google-login-error");
             errEl.classList.add("hidden");
-            if (!cloudSync) {
-              cloudSync = await window.__ivCloudReady;
-            }
-            if (!cloudSync || !cloudSync.signInWithGoogle) {
-              return showBanner(errEl, "Firebase Auth is not ready yet. Please refresh and try again.", "err");
-            }
             googleBtn.disabled = true;
             const oldText = googleBtn.textContent;
+            googleBtn.textContent = "Connecting...";
+            if (!cloudSync) {
+              if (!window.__ivCloudReady) {
+                for (let i = 0; i < 40 && !window.__ivCloudReady; i++) {
+                  await new Promise((r) => setTimeout(r, 200));
+                }
+              }
+              if (window.__ivCloudReady) {
+                cloudSync = await window.__ivCloudReady;
+              }
+            }
+            if (!cloudSync || !cloudSync.signInWithGoogle) {
+              googleBtn.disabled = false;
+              googleBtn.textContent = oldText;
+              const reason = window.__ivCloudError
+                ? ` (${window.__ivCloudError.message})`
+                : " (module did not load from gstatic.com — check internet/ad-blocker)";
+              return showBanner(errEl, `Firebase Auth could not initialize${reason}.`, "err");
+            }
             googleBtn.textContent = "Signing in...";
             try {
               const user = await cloudSync.signInWithGoogle();
@@ -2505,11 +2547,14 @@
         }
 
         async function syncPolicyToGoogleSheet(policy, action = "upsert") {
-          if (!state.webhookUrl || !state.webhookUrl.includes("/exec")) return false;
+          if (!state.webhookUrl || !state.webhookUrl.includes("/exec")) {
+            return { ok: false, error: "Webhook URL is missing or does not end in /exec." };
+          }
           try {
-            await fetch(state.webhookUrl, {
+            const res = await fetch(state.webhookUrl, {
               method: "POST",
-              mode: "no-cors",
+              redirect: "follow",
+              credentials: "omit",
               headers: { "Content-Type": "text/plain;charset=utf-8" },
               body: JSON.stringify({
                 action,
@@ -2523,10 +2568,40 @@
                 reminderEmail: policy.reminderEmail || (state.session ? state.session.email : "")
               })
             });
-            return true;
+
+            if (res.status === 401 || res.status === 403) {
+              return {
+                ok: false,
+                error: "401 Unauthorized: In Apps Script → Deploy → Manage deployments → Edit, set 'Who has access' to 'Anyone' and choose 'New version'."
+              };
+            }
+            if (res.status === 404) {
+              return {
+                ok: false,
+                error: "404 Not Found: Invalid /exec URL. Copy the active URL from Apps Script → Deploy → Manage deployments."
+              };
+            }
+            if (!res.ok) {
+              return { ok: false, error: `Google Sheet returned HTTP ${res.status}.` };
+            }
+
+            const text = (await res.text()).trim();
+            if (text.startsWith("error:")) {
+              return { ok: false, error: `Apps Script ${text}` };
+            }
+            if (text.toLowerCase().includes("<!doctype html") || text.toLowerCase().includes("accounts.google.com")) {
+              return {
+                ok: false,
+                error: "Google redirected to Sign-In. Set Apps Script 'Who has access' to 'Anyone' (not 'Only myself')."
+              };
+            }
+            return { ok: true, text };
           } catch (err) {
             console.warn("Google Sheet sync error:", err);
-            return false;
+            return {
+              ok: false,
+              error: "Blocked by Google (likely 401 Unauthorized). Ensure Apps Script 'Who has access' is set to 'Anyone' and redeployed as 'New version'."
+            };
           }
         }
 
@@ -2540,7 +2615,10 @@
           try { localStorage.setItem(KEYS.webhook, val); } catch {}
           syncWindowNameBackup();
           syncWebhookInputs();
-          showBanner(status, val ? "Webhook URL saved." : "Webhook URL cleared.", "ok");
+          if (isAdmin() && cloudSync && cloudSync.saveSettings) {
+            cloudSync.saveSettings({ webhookUrl: val }).catch(() => {});
+          }
+          showBanner(status, val ? "Webhook URL saved & synced to all family devices." : "Webhook URL cleared.", "ok");
         }
 
         async function handleTestWebhook(inputId, statusId) {
@@ -2551,8 +2629,13 @@
           }
           state.webhookUrl = val;
           try { localStorage.setItem(KEYS.webhook, val); } catch {}
+          syncWindowNameBackup();
           syncWebhookInputs();
-          const ok = await syncPolicyToGoogleSheet({
+          if (isAdmin() && cloudSync && cloudSync.saveSettings) {
+            cloudSync.saveSettings({ webhookUrl: val }).catch(() => {});
+          }
+          showBanner(status, "Testing connection to Google Sheet...", "info");
+          const result = await syncPolicyToGoogleSheet({
             holderName: "Test User",
             category: "Health",
             insurer: "InsuranceVault Test Sync",
@@ -2562,7 +2645,7 @@
             helpline: "1800-000-0000",
             reminderEmail: state.session ? state.session.email : ""
           });
-          showBanner(status, ok ? "Sample row sent! Check your Google Sheet." : "Failed to reach webhook URL.", ok ? "ok" : "err");
+          showBanner(status, result.ok ? "Sample row written to Google Sheet!" : result.error, result.ok ? "ok" : "err");
         }
 
         function openEmergencyMode() {
@@ -2683,12 +2766,12 @@
         }
 
         function isPolicyFormDirty() {
-          if ($("modal-policy").classList.contains("hidden")) return false;
+          const modal = $("modal-policy");
+          if (!modal || modal.classList.contains("hidden")) return false;
           return Boolean(
             $("p-holder").value.trim() ||
             $("p-insurer").value.trim() ||
-            $("p-number").value.trim() ||
-            $("p-expiry").value.trim()
+            $("p-number").value.trim()
           );
         }
 
@@ -2798,8 +2881,9 @@
           renderAll();
 
           if (state.webhookUrl && state.webhookUrl.includes("/exec")) {
-            syncPolicyToGoogleSheet(rec).then((ok) => {
-              if (ok) toast("Synced policy to Google Sheet.", "info");
+            syncPolicyToGoogleSheet(rec).then((res) => {
+              if (res.ok) toast("Synced policy to Google Sheet.", "info");
+              else toast(res.error || "Google Sheet sync failed.", "error");
             });
           }
         });
@@ -2814,11 +2898,19 @@
           if (!state.webhookUrl || !state.webhookUrl.includes("/exec")) {
             return showBanner(status, "Save your /exec URL first.", "err");
           }
+          showBanner(status, "Syncing all policies to Google Sheet...", "info");
           let sent = 0;
+          let lastError = "";
           for (const p of state.policies) {
-            if (await syncPolicyToGoogleSheet(p)) sent++;
+            const res = await syncPolicyToGoogleSheet(p);
+            if (res.ok) sent++;
+            else lastError = res.error;
           }
-          showBanner(status, `Sent ${sent} of ${state.policies.length} policies to Google Sheet.`, "ok");
+          if (sent === state.policies.length) {
+            showBanner(status, `Synced all ${sent} policies to Google Sheet!`, "ok");
+          } else {
+            showBanner(status, `Synced ${sent} of ${state.policies.length}. ${lastError}`, "err");
+          }
         });
 
         $("btn-export-csv").addEventListener("click", () => {
@@ -2955,8 +3047,9 @@
             renderAll();
             toast("Policy deleted.", "info");
             if (deletedPolicy && state.webhookUrl && state.webhookUrl.includes("/exec")) {
-              syncPolicyToGoogleSheet(deletedPolicy, "delete").then((ok) => {
-                if (ok) toast("Removed policy from Google Sheet.", "info");
+              syncPolicyToGoogleSheet(deletedPolicy, "delete").then((res) => {
+                if (res.ok) toast("Removed policy from Google Sheet.", "info");
+                else toast(res.error || "Could not remove policy from Google Sheet.", "error");
               });
             }
             return;
