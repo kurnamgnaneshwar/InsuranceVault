@@ -1137,6 +1137,7 @@
     import {
       getFirestore,
       doc,
+      getDoc,
       setDoc,
       deleteDoc,
       collection,
@@ -1173,16 +1174,13 @@
       if (!cfg) return null;
 
       try {
-        const app = initializeApp(cfg);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const provider = new GoogleAuthProvider();
-
-        const policiesCol = (uid) => collection(db, "artifacts", appId, "users", uid, "policies");
-        const membersCol = (uid) => collection(db, "artifacts", appId, "users", uid, "members");
+        const policiesCol = () => collection(db, "vaults", "family", "policies");
+        const membersCol = () => collection(db, "vaults", "family", "members");
+        const memberDoc = (email) => doc(db, "vaults", "family", "members", String(email).trim().toLowerCase());
+        const admin = ADMIN_EMAIL.trim().toLowerCase();
 
         function getAllowedEmails() {
-          const set = new Set([ADMIN_EMAIL.trim().toLowerCase()]);
+          const set = new Set([admin]);
           try {
             const raw = localStorage.getItem("familyMembers");
             if (raw) {
@@ -1199,14 +1197,23 @@
 
         return {
           auth,
-          adminEmail: ADMIN_EMAIL.trim().toLowerCase(),
+          adminEmail: admin,
           getAllowedEmails,
           async signInWithGoogle() {
             const cred = await signInWithPopup(auth, provider);
             const email = String(cred.user?.email || "").trim().toLowerCase();
-            if (!getAllowedEmails().has(email)) {
-              await fbSignOut(auth);
-              throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
+            if (email !== admin) {
+              let allowed = getAllowedEmails().has(email);
+              if (!allowed) {
+                try {
+                  const snap = await getDoc(memberDoc(email));
+                  allowed = snap.exists();
+                } catch {}
+              }
+              if (!allowed) {
+                await fbSignOut(auth);
+                throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
+              }
             }
             return cred.user;
           },
@@ -1217,10 +1224,9 @@
             return onAuthStateChanged(auth, cb);
           },
           subscribePolicies(onData, onError) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return () => {};
+            if (!auth.currentUser) return () => {};
             return onSnapshot(
-              policiesCol(uid),
+              policiesCol(),
               (snap) => {
                 const items = [];
                 snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
@@ -1230,10 +1236,9 @@
             );
           },
           subscribeMembers(onData, onError) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return () => {};
+            if (!auth.currentUser) return () => {};
             return onSnapshot(
-              membersCol(uid),
+              membersCol(),
               (snap) => {
                 const items = [];
                 snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
@@ -1243,28 +1248,24 @@
             );
           },
           async savePolicy(policy) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return;
-            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policy.id);
+            if (!auth.currentUser) return;
+            const ref = doc(db, "vaults", "family", "policies", policy.id);
             await setDoc(ref, policy, { merge: true });
           },
           async removePolicy(policyId) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return;
-            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policyId);
+            if (!auth.currentUser) return;
+            const ref = doc(db, "vaults", "family", "policies", policyId);
             await deleteDoc(ref);
           },
           async saveMember(member) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return;
-            const ref = doc(db, "artifacts", appId, "users", uid, "members", member.id);
-            await setDoc(ref, member, { merge: true });
+            if (!auth.currentUser) return;
+            const email = String(member.email || "").trim().toLowerCase();
+            if (!email) return;
+            await setDoc(memberDoc(email), { ...member, email }, { merge: true });
           },
-          async removeMember(memberId) {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return;
-            const ref = doc(db, "artifacts", appId, "users", uid, "members", memberId);
-            await deleteDoc(ref);
+          async removeMember(memberIdOrEmail) {
+            if (!auth.currentUser) return;
+            await deleteDoc(memberDoc(memberIdOrEmail));
           }
         };
       } catch (err) {
