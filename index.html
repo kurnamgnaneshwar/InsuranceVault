@@ -32,7 +32,7 @@
       --shadow-lg: 0 24px 56px -12px rgba(15, 23, 42, 0.30);
     }
 
-    * { box-sizing: border-box; }
+* { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
@@ -133,20 +133,95 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 24px 18px;
       background:
-        radial-gradient(circle at 12% 18%, #e0e7ff 0%, transparent 45%),
-        radial-gradient(circle at 88% 82%, #dbeafe 0%, transparent 45%),
-        var(--bg);
+        radial-gradient(circle at 12% 18%, rgba(79, 70, 229, 0.18) 0%, transparent 45%),
+        radial-gradient(circle at 88% 82%, rgba(14, 165, 233, 0.16) 0%, transparent 45%),
+        linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #f1f5f9 100%);
+    }
+    .cover-shell {
+      width: 100%;
+      max-width: 1020px;
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 28px;
+      align-items: center;
+    }
+    @media (max-width: 860px) {
+      .cover-shell { grid-template-columns: 1fr; gap: 20px; }
+    }
+    .cover-hero {
+      padding: 12px 6px;
+    }
+    .cover-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(79, 70, 229, 0.1);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      margin-bottom: 16px;
+      border: 1px solid rgba(79, 70, 229, 0.2);
+    }
+    .cover-title {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 4.2vw, 44px);
+      line-height: 1.12;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      color: #0f172a;
+    }
+    .cover-title span {
+      background: linear-gradient(135deg, #4f46e5, #0284c7);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .cover-sub {
+      margin: 0 0 22px;
+      font-size: 15.5px;
+      line-height: 1.6;
+      color: #475569;
+      max-width: 520px;
+    }
+    .cover-features {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 520px) {
+      .cover-features { grid-template-columns: 1fr; }
+    }
+    .cover-feat {
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(226, 232, 240, 0.9);
+      border-radius: 14px;
+      padding: 13px 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .cover-feat strong {
+      display: block;
+      font-size: 13.5px;
+      color: #0f172a;
+      margin-bottom: 2px;
+    }
+    .cover-feat span {
+      font-size: 12px;
+      color: #64748b;
     }
     .auth-card {
       width: 100%;
       max-width: 440px;
+      justify-self: center;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 28px;
-      box-shadow: var(--shadow-md);
+      border-radius: 22px;
+      padding: 30px 26px;
+      box-shadow: 0 20px 45px -15px rgba(15, 23, 42, 0.16);
     }
     .brand-row {
       display: flex;
@@ -221,7 +296,6 @@
     }
     @media (max-width: 900px) { .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 480px) { .stats-grid { grid-template-columns: 1fr; } }
-
     .stat-label {
       font-size: 11.5px;
       font-weight: 700;
@@ -295,6 +369,96 @@
     .policy-card:hover {
       transform: translateY(-2px);
       border-color: #a5b4fc;
+      box-shadow: var(--shadow-md);
+    }
+
+    /* Auth Screen - Creative Cover Page */
+    .auth-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px 20px;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(99, 102, 241, 0.16) 0%, transparent 45%),
+        radial-gradient(circle at 88% 82%, rgba(59, 130, 246, 0.16) 0%, transparent 45%),
+        radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.08) 0%, transparent 40%),
+        var(--bg);
+    }
+    .cover-wrap {
+      width: 100%;
+      max-width: 1060px;
+      display: grid;
+      grid-template-columns: 1.2fr 0.85fr;
+      gap: 28px;
+      align-items: center;
+    }
+    @media (max-width: 860px) {
+      .cover-wrap { grid-template-columns: 1fr; }
+    }
+    .cover-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid #c7d2fe;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+    .cover-title {
+      margin: 0 0 12px;
+      font-size: clamp(30px, 4.5vw, 44px);
+      line-height: 1.1;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #0f172a 20%, #4f46e5 75%, #2563eb 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .cover-sub {
+      margin: 0 0 22px;
+      font-size: 15.5px;
+      color: #475569;
+      max-width: 520px;
+    }
+    .cover-features {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 520px) {
+      .cover-features { grid-template-columns: 1fr; }
+    }
+    .cover-feat {
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .cover-feat-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text);
+      margin-bottom: 3px;
+    }
+    .cover-feat-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 30px;
       box-shadow: var(--shadow-md);
     }
     .policy-head {
@@ -491,7 +655,6 @@
     .toast.warning { border-left-color: #f59e0b; }
     .toast.error { border-left-color: #ef4444; }
   </style>
-<style>.card:has(#pin-form), div:has(> #m-pin), th:nth-child(4), #members-tbody td:nth-child(4) { display: none; }</style>
 </head>
 <body>
   <!-- Inline SVG Symbol Sprite -->
@@ -513,26 +676,54 @@
     </symbol>
   </svg>
 
-  <!-- 1. LOGIN SCREEN -->
+  <!-- 1. LOGIN SCREEN / CREATIVE COVER PAGE -->
   <section id="auth-screen" class="auth-screen">
-    <div class="auth-card">
-      <div class="brand-row">
-        <div class="brand-icon">
-          <svg width="24" height="24"><use href="#i-shield"/></svg>
-        </div>
-        <div>
-          <h1 style="margin:0; font-size:21px; font-weight:800;">InsuranceVault</h1>
-          <div style="font-size:12.5px; color:var(--text-muted);">Private Family Policy Manager</div>
+    <div class="cover-wrap">
+      <div>
+        <div class="cover-pill">🛡️ Private Family Insurance Vault</div>
+        <h1 class="cover-title">All Your Family Policies. Ready When It Matters Most.</h1>
+        <p class="cover-sub">
+          Keep Health, Term Life, Vehicle, Corporate, and LIC policies organized in one calm, encrypted space—with instant Emergency Hospital Mode and automated Gmail renewal alerts.
+        </p>
+        <div class="cover-features">
+          <div class="cover-feat">
+            <div class="cover-feat-title">🚑 Emergency Hospital Mode</div>
+            <div class="cover-feat-desc">One tap shows unmasked policy numbers, TPA desk, helpline, and PDFs.</div>
+          </div>
+          <div class="cover-feat">
+            <div class="cover-feat-title">📄 Auto PDF Extraction</div>
+            <div class="cover-feat-desc">Upload policy PDFs to auto-fill holder, cover, dates, and nominee details.</div>
+          </div>
+          <div class="cover-feat">
+            <div class="cover-feat-title">🔒 Family-Only Access</div>
+            <div class="cover-feat-desc">Strict Admin allowlist ensures only authorized family Gmail accounts can enter.</div>
+          </div>
+          <div class="cover-feat">
+            <div class="cover-feat-title">📅 Gmail Renewal Alerts</div>
+            <div class="cover-feat-desc">Google Sheet webhook sync keeps 45, 30, 7, and 1-day reminders on track.</div>
+          </div>
         </div>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px;">
-        <button id="btn-google-signin" type="button" class="btn btn-primary" style="width:100%; padding:11px 16px;">
-          Sign in with Google
-        </button>
-        <div id="google-login-error" class="banner banner-err hidden"></div>
-        <div style="font-size:12px; color:var(--text-muted); text-align:center;">
-          Private family vault. Only authorized Google accounts can access policies.
+      <div class="auth-card">
+        <div class="brand-row">
+          <div class="brand-icon">
+            <svg width="24" height="24"><use href="#i-shield"/></svg>
+          </div>
+          <div>
+            <h2 style="margin:0; font-size:21px; font-weight:800;">InsuranceVault</h2>
+            <div style="font-size:12.5px; color:var(--text-muted);">Sign in to your family vault</div>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <button id="btn-google-signin" type="button" class="btn btn-primary" style="width:100%; padding:12px 16px; font-size:14.5px;">
+            Sign in with Google
+          </button>
+          <div id="google-login-error" class="banner banner-err hidden"></div>
+          <div style="font-size:12px; color:var(--text-muted); text-align:center;">
+            Protected by Google Sign-In. Only the Admin and family emails added in <b>Family &amp; Security</b> can access this vault.
+          </div>
         </div>
       </div>
     </div>
@@ -555,6 +746,8 @@
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button id="btn-emergency-mode" type="button" class="btn btn-danger-soft btn-sm">Emergency / Hospital</button>
+          <button id="btn-print-summary" type="button" class="btn btn-soft btn-sm">Emergency Sheet</button>
           <button id="btn-add-policy" type="button" class="btn btn-primary btn-sm">+ Add Policy</button>
           <button id="btn-sign-out" type="button" class="btn btn-danger-soft btn-sm">Sign Out</button>
         </div>
@@ -840,6 +1033,14 @@
             <label class="label" for="p-emergency-email">Emergency / Claims Email</label>
             <input id="p-emergency-email" type="email" class="input" placeholder="care@insurer.com" />
           </div>
+          <div>
+            <label class="label" for="p-agent-name">Agent / Advisor Name</label>
+            <input id="p-agent-name" type="text" class="input" placeholder="e.g., Suresh Kumar" />
+          </div>
+          <div>
+            <label class="label" for="p-agent-phone">Agent Phone / WhatsApp</label>
+            <input id="p-agent-phone" type="tel" class="input" placeholder="e.g., 9876543210" />
+          </div>
 
           <div class="form-full" style="font-weight:800; font-size:13px; color:var(--primary); padding-top:4px; border-top:1px solid var(--border);">Nominee Details</div>
           <div>
@@ -904,6 +1105,24 @@
     </div>
   </div>
 
+  <!-- 6. MODAL: EMERGENCY / HOSPITAL MODE -->
+  <div id="modal-emergency" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width:720px; border:2px solid #dc2626;">
+      <div class="modal-header" style="background:#fef2f2; border-bottom-color:#fecaca;">
+        <div>
+          <div class="modal-title" style="color:#991b1b;">Emergency / Hospital Mode</div>
+          <div style="font-size:12.5px; color:#b91c1c;">Instant unmasked access to Health &amp; Corporate policies for hospital admission.</div>
+        </div>
+        <button id="btn-close-emergency" type="button" class="btn btn-soft btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div id="emergency-body" class="modal-body" style="display:flex; flex-direction:column; gap:12px;"></div>
+      <div class="modal-footer">
+        <button id="btn-emergency-print" type="button" class="btn btn-soft btn-sm">Print Emergency Sheet</button>
+        <button id="btn-close-emergency-footer" type="button" class="btn btn-primary btn-sm">Done</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
 
   <script type="module">
@@ -921,7 +1140,7 @@
       setDoc,
       deleteDoc,
       collection,
-      onSnapshot, getDoc, getDocs, Bytes
+      onSnapshot
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== "undefined" ? __app_id : "insurance-vault";
@@ -950,80 +1169,104 @@
     }
 
     async function initCloudSync() {
+      const cfg = resolveFirebaseConfig();
+      if (!cfg) return null;
+
       try {
-        const app = initializeApp(resolveFirebaseConfig());
+        const app = initializeApp(cfg);
         const auth = getAuth(app);
         const db = getFirestore(app);
         const provider = new GoogleAuthProvider();
-        const admin = ADMIN_EMAIL.trim().toLowerCase();
-        const ref = (...p) => doc(db, "vaults", "family", ...p);
-        const col = (name) => collection(db, "vaults", "family", name);
-        const low = (v) => String(v || "").trim().toLowerCase();
-        const listen = (name) => (onData, onError) => onSnapshot(col(name),
-          (snap) => onData(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), onError);
-        const api = {
-          auth, adminEmail: admin, member: null,
-          async signInWithGoogle() {
-            const user = (await signInWithPopup(auth, provider)).user;
-            const email = low(user.email);
-            if (email !== admin) {
-              let snap;
-              try { snap = await getDoc(ref("members", email)); } catch {}
-              if (!snap || !snap.exists()) {
-                await fbSignOut(auth);
-                throw new Error("Access denied for " + email + ". Ask the admin to add this Gmail.");
+
+        const policiesCol = (uid) => collection(db, "artifacts", appId, "users", uid, "policies");
+        const membersCol = (uid) => collection(db, "artifacts", appId, "users", uid, "members");
+
+        function getAllowedEmails() {
+          const set = new Set([ADMIN_EMAIL.trim().toLowerCase()]);
+          try {
+            const raw = localStorage.getItem("familyMembers");
+            if (raw) {
+              const list = JSON.parse(raw);
+              if (Array.isArray(list)) {
+                list.forEach((m) => {
+                  if (m && m.email) set.add(String(m.email).trim().toLowerCase());
+                });
               }
-              api.member = snap.data();
             }
-            return user;
-          },
-          signOutGoogle: () => fbSignOut(auth),
-          onAuth: (cb) => onAuthStateChanged(auth, cb),
-          subscribePolicies: listen("policies"),
-          subscribeMembers: listen("members"),
-          savePolicy: (p) => setDoc(ref("policies", p.id), p),
-          removePolicy: (id) => deleteDoc(ref("policies", id)),
-          saveMember: (m) => setDoc(ref("members", low(m.email)), { name: m.name, email: low(m.email), role: m.role }),
-          removeMember: (id) => deleteDoc(ref("members", id)),
-          // PDFs are split into pieces because one Firestore document holds at most 1 MiB.
-          async putPdf(id, blob, name) {
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            const size = 700000, count = Math.ceil(bytes.length / size);
-            for (let i = 0; i < count; i++) {
-              await setDoc(ref("pdfs", id, "chunks", String(i)), { data: Bytes.fromUint8Array(bytes.slice(i * size, (i + 1) * size)) });
+          } catch {}
+          return set;
+        }
+
+        return {
+          auth,
+          adminEmail: ADMIN_EMAIL.trim().toLowerCase(),
+          getAllowedEmails,
+          async signInWithGoogle() {
+            const cred = await signInWithPopup(auth, provider);
+            const email = String(cred.user?.email || "").trim().toLowerCase();
+            if (!getAllowedEmails().has(email)) {
+              await fbSignOut(auth);
+              throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
             }
-            await setDoc(ref("pdfs", id), { name, size: bytes.length, count });
+            return cred.user;
           },
-          async getPdf(id) {
-            const meta = await getDoc(ref("pdfs", id));
-            if (!meta.exists()) return null;
-            const parts = await Promise.all(Array.from({ length: meta.data().count }, (_, i) => getDoc(ref("pdfs", id, "chunks", String(i)))));
-            const blob = new Blob(parts.map((d) => d.data().data.toUint8Array()), { type: "application/pdf" });
-            return { policyId: id, blob, name: meta.data().name, size: blob.size };
+          async signOutGoogle() {
+            await fbSignOut(auth);
           },
-          async removePdf(id) {
-            const chunks = await getDocs(collection(db, "vaults", "family", "pdfs", id, "chunks"));
-            await Promise.all(chunks.docs.map((d) => deleteDoc(d.ref)));
-            await deleteDoc(ref("pdfs", id));
+          onAuth(cb) {
+            return onAuthStateChanged(auth, cb);
           },
-          // One-time copy of the old private data into the shared vault.
-          async migrate(policies, members, loadLocalPdf) {
-            const user = auth.currentUser;
-            if (low(user.email) !== admin || (await getDoc(ref("meta", "migrated"))).exists()) return;
-            const old = await getDocs(collection(db, "artifacts", appId, "users", user.uid, "policies"));
-            const all = new Map(policies.map((p) => [p.id, p]));
-            old.forEach((d) => all.set(d.id, { ...d.data(), id: d.id }));
-            for (const p of all.values()) {
-              if (["pol-hdfc-health", "pol-icici-term", "pol-bajaj-vehicle"].includes(p.id)) continue;
-              await api.savePolicy(p);
-              const rec = p.hasPdf && await loadLocalPdf(p.id);
-              if (rec && rec.blob) await api.putPdf(p.id, rec.blob, rec.name);
-            }
-            for (const m of members) if (low(m.email) !== "member@gmail.com") await api.saveMember(m);
-            await setDoc(ref("meta", "migrated"), { at: Date.now() });
+          subscribePolicies(onData, onError) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return () => {};
+            return onSnapshot(
+              policiesCol(uid),
+              (snap) => {
+                const items = [];
+                snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+                onData(items);
+              },
+              (err) => onError && onError(err)
+            );
+          },
+          subscribeMembers(onData, onError) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return () => {};
+            return onSnapshot(
+              membersCol(uid),
+              (snap) => {
+                const items = [];
+                snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+                onData(items);
+              },
+              (err) => onError && onError(err)
+            );
+          },
+          async savePolicy(policy) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policy.id);
+            await setDoc(ref, policy, { merge: true });
+          },
+          async removePolicy(policyId) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "policies", policyId);
+            await deleteDoc(ref);
+          },
+          async saveMember(member) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "members", member.id);
+            await setDoc(ref, member, { merge: true });
+          },
+          async removeMember(memberId) {
+            const uid = auth.currentUser?.uid;
+            if (!uid) return;
+            const ref = doc(db, "artifacts", appId, "users", uid, "members", memberId);
+            await deleteDoc(ref);
           }
         };
-        return api;
       } catch (err) {
         console.warn("Firebase init skipped:", err);
         return null;
@@ -1054,7 +1297,8 @@
         const BACKUP_PREFIX = "INSURANCEVAULT_BACKUP::";
         const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
         const DEFAULT_MEMBERS = [
-          { id: "m-admin", name: "Admin", email: "Kurnamgnaneshwar@gmail.com", role: "admin", pin: "1234" }
+          { id: "m-admin", name: "Admin", email: "Kurnamgnaneshwar@gmail.com", role: "admin", pin: "1234" },
+          { id: "m-member", name: "Family Member", email: "member@gmail.com", role: "member", pin: "1234" }
         ];
 
         function isoOffset(days) {
@@ -1063,7 +1307,114 @@
           return d.toISOString().slice(0, 10);
         }
 
-        const DEFAULT_POLICIES = [];
+        const DEFAULT_POLICIES = [
+          {
+            id: "pol-hdfc-health",
+            holderName: "Rajesh Sharma",
+            relation: "Self",
+            category: "Health",
+            insurer: "HDFC ERGO Optima Secure",
+            policyNumber: "2950-8841-4821",
+            reminderEmail: "admin@gmail.com, member@gmail.com",
+            sumAssured: 1500000,
+            premium: 24800,
+            frequency: "Annual",
+            inceptionDate: isoOffset(-1095),
+            startDate: isoOffset(-345),
+            expiryDate: isoOffset(20),
+            nomineeName: "Sunita Sharma",
+            nomineeRelation: "Spouse",
+            nomineeAge: "38",
+            nomineeShare: "100%",
+            tpaName: "HDFC ERGO In-House TPA",
+            helpline: "1800-266-0700",
+            emergencyEmail: "care@hdfcergo.com",
+            waitInitial: "30 days (except accidents)",
+            waitPed: "36 months",
+            features: [
+              "Cashless hospitalization at 13,000+ network hospitals",
+              "2X Secure cover restoration from Day 1",
+              "Pre & post hospitalization (60 / 180 days)"
+            ],
+            exclusions: [
+              "Cosmetic or aesthetic surgery",
+              "Self-inflicted injuries & substance abuse"
+            ],
+            hasPdf: false,
+            pdfName: "",
+            pdfSize: 0
+          },
+          {
+            id: "pol-icici-term",
+            holderName: "Rajesh Sharma",
+            relation: "Self",
+            category: "Term Life",
+            insurer: "ICICI Prudential iProtect Smart",
+            policyNumber: "1948-2201-7743",
+            reminderEmail: "admin@gmail.com",
+            sumAssured: 10000000,
+            premium: 16200,
+            frequency: "Annual",
+            inceptionDate: isoOffset(-730),
+            startDate: isoOffset(-195),
+            expiryDate: isoOffset(170),
+            nomineeName: "Sunita Sharma",
+            nomineeRelation: "Spouse",
+            nomineeAge: "38",
+            nomineeShare: "100%",
+            tpaName: "ICICI Pru Claims Desk",
+            helpline: "1860-266-7766",
+            emergencyEmail: "claimsupport@iciciprulife.com",
+            waitInitial: "None for accidental death",
+            waitPed: "N/A (full medical disclosure)",
+            features: [
+              "Lump-sum ₹1 Cr payout on death during term",
+              "Terminal illness accelerated benefit included"
+            ],
+            exclusions: [
+              "Suicide within first 12 months of policy"
+            ],
+            hasPdf: false,
+            pdfName: "",
+            pdfSize: 0
+          },
+          {
+            id: "pol-bajaj-vehicle",
+            holderName: "Sunita Sharma",
+            relation: "Spouse",
+            category: "Bike/Vehicle",
+            insurer: "Bajaj Allianz Comprehensive Two-Wheeler",
+            policyNumber: "OG-26-1102-1802-9014",
+            reminderEmail: "member@gmail.com",
+            sumAssured: 95000,
+            premium: 2450,
+            frequency: "Annual",
+            inceptionDate: isoOffset(-700),
+            startDate: isoOffset(-358),
+            expiryDate: isoOffset(7),
+            nomineeName: "Rajesh Sharma",
+            nomineeRelation: "Spouse",
+            nomineeAge: "41",
+            nomineeShare: "100%",
+            tpaName: "Bajaj Allianz Motor Care",
+            helpline: "1800-209-5858",
+            emergencyEmail: "bagichelp@bajajallianz.co.in",
+            waitInitial: "None",
+            waitPed: "N/A",
+            features: [
+              "Zero Depreciation add-on cover",
+              "24x7 roadside assistance & personal accident cover"
+            ],
+            exclusions: [
+              "Normal wear & tear and mechanical breakdown",
+              "Driving without a valid licence"
+            ],
+            hasPdf: false,
+            pdfName: "",
+            pdfSize: 0
+          }
+        ];
+
         const pdfMemoryCache = new Map();
         let dbPromise = null;
         let activeDetailId = null;
@@ -1099,7 +1450,7 @@
               session: localStorage.getItem(SESSION_KEY),
               webhook: localStorage.getItem(KEYS.webhook)
             };
-            window.name = "";
+            window.name = BACKUP_PREFIX + JSON.stringify(snapshot);
           } catch {}
         }
 
@@ -1162,11 +1513,6 @@
           try { localStorage.setItem(KEYS.pin, state.vaultPin); } catch {}
         }
 
-        state.policies = state.policies.filter((p) => !["pol-hdfc-health", "pol-icici-term", "pol-bajaj-vehicle"].includes(p.id));
-        state.members = state.members.filter((m) => m.id !== "m-member");
-        safeWriteJSON(KEYS.policies, state.policies);
-        safeWriteJSON(KEYS.members, state.members);
-
         function persistAll() {
           safeWriteJSON(KEYS.members, state.members);
           safeWriteJSON(KEYS.policies, state.policies);
@@ -1179,41 +1525,29 @@
           window.__ivCloudReady.then((client) => {
             if (!client) return;
             cloudSync = client;
-            let stops = [];
-            const warn = (err) => toast("Cloud sync failed: " + err.message, "error");
-            client.onAuth(async (user) => {
-              stops.forEach((stop) => stop());
-              stops = [];
-              if (!user) return;
-              try { await client.migrate(state.policies, state.members, loadPdfLocal); } catch (err) { warn(err); }
-              stops.push(client.subscribePolicies((items) => {
+
+            client.subscribePolicies(
+              (items) => {
+                if (!items.length) return;
                 state.policies = items;
-                safeWriteJSON(KEYS.policies, items);
+                safeWriteJSON(KEYS.policies, state.policies);
                 if (state.session) renderAll();
-              }, warn));
-              stops.push(client.subscribeMembers((items) => {
+              },
+              (err) => console.warn("Policy sync error:", err)
+            );
+
+            client.subscribeMembers(
+              (items) => {
+                if (!items.length) return;
                 state.members = items;
-                safeWriteJSON(KEYS.members, items);
+                safeWriteJSON(KEYS.members, state.members);
                 if (state.session) renderMembers();
-              }, warn));
-            });
+              },
+              (err) => console.warn("Member sync error:", err)
+            );
           });
         }
         attachCloudSync();
-
-        async function savePdf(id, file, name) {
-          await savePdfLocal(id, file, name);
-          try { await cloudSync.putPdf(id, file, name); }
-          catch { toast("PDF saved on this device only (cloud upload failed).", "warning"); }
-        }
-        async function loadPdf(id) {
-          try { const rec = await cloudSync.getPdf(id); if (rec) return rec; } catch {}
-          return loadPdfLocal(id);
-        }
-        async function removePdf(id) {
-          await removePdfLocal(id);
-          try { await cloudSync.removePdf(id); } catch {}
-        }
 
         function getDB() {
           if (dbPromise) return dbPromise;
@@ -1235,7 +1569,7 @@
           return dbPromise;
         }
 
-        async function savePdfLocal(policyId, fileOrBlob, fileName) {
+        async function savePdf(policyId, fileOrBlob, fileName) {
           const pdfBlob = new Blob([fileOrBlob], { type: "application/pdf" });
           const rec = { policyId, blob: pdfBlob, name: fileName, size: pdfBlob.size, savedAt: Date.now() };
           pdfMemoryCache.set(policyId, rec);
@@ -1252,7 +1586,7 @@
           }
         }
 
-        async function loadPdfLocal(policyId) {
+        async function loadPdf(policyId) {
           if (pdfMemoryCache.has(policyId)) return pdfMemoryCache.get(policyId);
           try {
             const db = await getDB();
@@ -1274,7 +1608,7 @@
           }
         }
 
-        async function removePdfLocal(policyId) {
+        async function removePdf(policyId) {
           pdfMemoryCache.delete(policyId);
           try {
             const db = await getDB();
@@ -1474,7 +1808,7 @@
               const user = await cloudSync.signInWithGoogle();
               const email = String(user.email || "").trim().toLowerCase();
               const isConfiguredAdmin = email === cloudSync.adminEmail;
-              const existingMember = cloudSync.member || state.members.find((m) => String(m.email).toLowerCase() === email);
+              const existingMember = state.members.find((m) => String(m.email).toLowerCase() === email);
               const role = isConfiguredAdmin ? "admin" : (existingMember ? existingMember.role : "member");
               const name = user.displayName || (existingMember ? existingMember.name : email.split("@")[0]);
 
@@ -1487,7 +1821,7 @@
               safeWriteJSON(KEYS.session, state.session);
               try { localStorage.setItem(SESSION_KEY, JSON.stringify(state.session)); } catch {}
               syncWindowNameBackup();
-              
+              attachCloudSync();
               enterApp();
               toast(`Welcome, ${name}!`, "success");
             } catch (err) {
@@ -1550,14 +1884,14 @@
         }
 
         function renderStats() {
-          const total = state.policies.filter((p) => daysUntil(p.expiryDate) >= 0).length;
+          const total = state.policies.length;
           const expiring30 = state.policies.filter((p) => {
             const d = daysUntil(p.expiryDate);
             return d >= 0 && d <= 30;
           }).length;
           const annualPremium = state.policies.reduce((acc, p) => {
             const amt = Number(p.premium) || 0;
-            const mult = p.frequency === "Monthly" ? 12 : p.frequency === "Quarterly" ? 4 : p.frequency === "Half-Yearly" ? 2 : p.frequency === "Single" ? 0 : 1;
+            const mult = p.frequency === "Monthly" ? 12 : p.frequency === "Quarterly" ? 4 : p.frequency === "Half-Yearly" ? 2 : 1;
             return acc + amt * mult;
           }, 0);
           const totalCover = state.policies.reduce((acc, p) => acc + (Number(p.sumAssured) || 0), 0);
@@ -1612,9 +1946,11 @@
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                   <span style="font-size:12px; color:var(--primary); font-weight:600;">View details &amp; PDF →</span>
-                  <button type="button" class="btn btn-indigo-soft btn-sm" data-mail-reminder="${esc(p.id)}">
-                    <svg width="13" height="13"><use href="#i-mail"/></svg> Remind
-                  </button>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <button type="button" class="btn btn-indigo-soft btn-sm" data-mail-reminder="${esc(p.id)}">
+                      <svg width="13" height="13"><use href="#i-mail"/></svg> Remind
+                    </button>
+                  </div>
                 </div>
               </article>
             `;
@@ -1638,7 +1974,7 @@
             return `
               <div class="card" style="display:flex; flex-direction:column; gap:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                  <span class="badge badge-amber">${days < 0 ? "Overdue" : days > 45 ? "Later" : milestone + "-Day Window"}</span>
+                  <span class="badge badge-amber">${milestone}-Day Window</span>
                   ${statusBadge(days)}
                 </div>
                 <div>
@@ -1665,7 +2001,7 @@
               <td><span class="badge ${m.role === "admin" ? "badge-indigo" : "badge-neutral"}">${esc(m.role)}</span></td>
               <td><code class="mono">${m.pin ? "Custom PIN" : "Vault PIN"}</code></td>
               <td>
-                ${isAdmin() && m.role !== "admin"
+                ${isAdmin() && state.members.length > 1
                   ? `<button type="button" class="btn btn-danger-soft btn-sm" data-del-member="${esc(m.id)}">Remove</button>`
                   : `<span style="font-size:12px; color:var(--text-muted);">Protected</span>`}
               </td>
@@ -1718,6 +2054,12 @@
                   ${p.helpline ? `<a class="btn btn-soft btn-sm" href="${esc(telHref)}"><svg width="13" height="13"><use href="#i-phone"/></svg> ${esc(p.helpline)}</a>` : ""}
                   ${p.emergencyEmail ? `<a class="btn btn-soft btn-sm" href="mailto:${esc(p.emergencyEmail)}">${esc(p.emergencyEmail)}</a>` : ""}
                 </div>
+                ${(p.agentName || p.agentPhone) ? `
+                  <div style="font-size:12.5px; margin:6px 0; padding:6px 8px; background:var(--surface-alt); border:1px solid var(--border); border-radius:8px;">
+                    Agent: <strong>${esc(p.agentName || "Advisor")}</strong>
+                    ${p.agentPhone ? ` • <a href="tel:${esc(String(p.agentPhone).replace(/[^+\d]/g, ""))}" style="color:var(--primary); font-weight:600;">${esc(p.agentPhone)}</a>` : ""}
+                  </div>
+                ` : ""}
                 <div style="font-size:12px; color:var(--text-muted);">Reminder Gmail(s): <code class="mono">${esc(p.reminderEmail || "None")}</code></div>
               </div>
             </div>
@@ -1740,7 +2082,7 @@
             ${hasPdf ? `
               <button type="button" class="btn btn-indigo-soft btn-sm" data-view-pdf="${esc(p.id)}">View PDF</button>
               <button type="button" class="btn btn-primary btn-sm" data-dl-pdf="${esc(p.id)}">Download PDF</button>
-            ` : `<span style="font-size:12.5px; color:var(--text-muted); margin-right:auto;">No PDF attached</span>`}
+            ` : ""}
             <button type="button" class="btn btn-soft btn-sm" data-mail-reminder="${esc(p.id)}">Send Gmail Reminder</button>
             <button type="button" class="btn btn-soft btn-sm" data-ics-one="${esc(p.id)}">Download .ics</button>
             ${isAdmin() ? `
@@ -1827,85 +2169,115 @@
         }
 
         function extractPolicyFields(fullText) {
-          const lines = String(fullText || "").split(/\r?\n/).map((l) => l.replace(/[|`]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
-          const text = lines.join("\n");
-          const DATE = /\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)?[\/\-. ](?:\d{1,2}|[A-Za-z]{3,9})[\/\-., ]+\d{2,4}|[A-Za-z]{3,9} \d{1,2}, ?\d{4}/;
-          const AMT = /\d+(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|cr\b)|(?<![\d\/.\-])(?:\d[\d,]{2,})(?:\.\d+)?(?![\d\/\-])/i;
-          const NAME = /(?:(?:Mr|Mrs|Ms|Shri|Smt|Dr)\b\.? ?)?[A-Za-z][A-Za-z .]{2,40}/;
-          const iso = (s) => toISO(String(s || "").replace(/(\d)(st|nd|rd|th)/i, "$1").replace(/^([A-Za-z]+) (\d{1,2}), ?(\d{4})$/, "$2 $1 $3").replace(/^(\d+) (\d+) (\d+)$/, "$1-$2-$3"));
-          // Look after the label on the same line, then on the next two lines (table layouts).
-          const find = (label, value) => {
-            for (let i = 0; i < lines.length; i++) {
-              const m = lines[i].match(label);
-              if (!m) continue;
-              for (const part of [lines[i].slice(m.index + m[0].length), lines[i + 1], lines[i + 2]]) {
-                const v = String(part || "").replace(/^[\s:\-–.]+/, "").match(value);
-                if (v) return v[0].trim();
-              }
+          const text = (fullText || "").replace(/\r/g, "\n");
+          const lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+          const pick = (patterns) => {
+            for (const re of patterns) {
+              const m = text.match(re);
+              if (m && m[1]) return m[1].trim();
             }
             return "";
           };
-          const clean = (n) => n.split(/\b(?:address|dob|date|age|gender|email|mobile|phone|policy|relation\w*|share|pan|gst)\b/i)[0].replace(/^(?:Mr|Mrs|Ms|Shri|Smt|Dr)\b\.?\s*/i, "").trim();
-          const holderName = clean(find(/(?:policy ?holder|proposer|insured|customer)(?:'s)? ?name|name of (?:the )?(?:insured|proposer|policy ?holder|life assured)/i, NAME));
-          const nomineeName = clean(find(/nominee(?:'s)? ?name|name of (?:the )?nominee/i, NAME));
-          const policyNumber = find(/(?:policy|certificate) ?(?:no\b\.?|number|#)(?: ?\/ ?certificate no\.?)?/i, /(?=[A-Z\/\-]*\d)[A-Z0-9][A-Z0-9\/\-]{3,}(?: \d{2,})*/i);
-          let startDate = "", expiryDate = "";
-          const at = lines.findIndex((l) => /policy period|period of (?:insurance|cover)|cover(?:age)? period/i.test(l));
-          if (at >= 0) {
-            const found = lines.slice(at, at + 3).join(" ").match(new RegExp(DATE.source, "g")) || [];
-            if (found.length > 1) { startDate = iso(found[0]); expiryDate = iso(found[1]); }
-          }
-          startDate = startDate || iso(find(/(?:start|commencement|inception) date|valid from|risk start(?: date)?|date of commencement/i, DATE));
-          expiryDate = expiryDate || iso(find(/(?:expiry|end|renewal(?: due)?|maturity) date|date of (?:expiry|maturity)|valid (?:till|up ?to)|next premium due(?: date)?|midnight (?:of|on)/i, DATE));
-          const sumAssured = parseIndianAmount(find(/sum (?:insured|assured)|insured declared value|\bIDV\b|cover amount/i, AMT));
-          const premium = parseIndianAmount(find(/(?:total|gross|final|annual|instal?ment) premium|premium (?:payable|amount|paid)/i, AMT));
-          const insurer = (text.match(/HDFC ?ERGO|HDFC Life|ICICI ?(?:Lombard|Prudential)|Star Health|Niva Bupa|Care Health|Tata ?AIG|Tata AIA|Bajaj (?:Allianz|General|Life)|New India Assurance|United India|Oriental Insurance|National Insurance|Life Insurance Corporation|\bLIC\b|SBI (?:General|Life)|Acko|Go Digit|Aditya Birla|Axis Max Life|Max Life|Kotak|Manipal ?Cigna|Royal Sundaram|Cholamandalam|IFFCO.?Tokio|Reliance General|Future Generali/i) || [""])[0];
-          const category = /chassis|engine (?:no|number)|registration (?:no|number)|\bIDV\b/i.test(text) ? "Bike/Vehicle"
-            : /group (?:health|medi)|employee (?:id|code)/i.test(text) ? "Corporate Insurance"
-            : /life insurance corporation|\bLIC\b/i.test(text) ? "LIC"
-            : /term (?:life|insurance|plan)|life assured/i.test(text) ? "Term Life"
-            : /health|mediclaim|hospitali[sz]ation/i.test(text) ? "Health" : "";
-          return {
-            holderName, nomineeName, policyNumber, startDate, expiryDate, sumAssured, premium, insurer, category,
-            helpline: (text.match(/\b1[89]\d{2}[ \-]?\d{2,4}[ \-]?\d{3,4}\b/) || [""])[0],
-            emergencyEmail: (text.match(/[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)*\.[a-z]{2,}/i) || [""])[0],
-            waitInitial: find(/initial waiting period/i, /\d+ ?(?:days?|months?|years?)/i),
-            waitPed: find(/pre.?existing (?:disease|condition)s?|\bPED\b/i, /\d+ ?(?:days?|months?|years?)/i),
-            nomineeRelation: find(/nominee(?:'s)? ?relation(?:ship)?|relation(?:ship)? (?:with|of|to)[^:]*|nominee/i, /\b(?:spouse|wife|husband|son|daughter|father|mother|brother|sister)\b/i),
-            nomineeAge: find(/nominee(?:'s)? ?age/i, /\b\d{1,2}\b/),
-            nomineeShare: find(/nominee|share/i, /\b\d{1,3} ?%/)
-          };
-        }
 
-        async function openPdfDoc(lib, data) {
-          let password;
-          for (;;) {
-            try { return await lib.getDocument({ data: data.slice(0), password }).promise; }
-            catch (err) {
-              if (err.name !== "PasswordException") throw err;
-              password = prompt(password ? "Wrong password. Try again:" : "This PDF is password-protected. Enter its password:");
-              if (!password) throw new Error("password not entered");
+          const DATE_RE = "(\\d{1,2}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[\\s\\-\\/\\.]+[A-Za-z]{3,9}[\\s\\-\\/\\.,]+\\d{2,4})";
+
+          const holderName = pick([
+            /(?:policy\s*holder(?:'s)?\s*name|proposer(?:'s)?\s*name|insured(?:'s)?\s*name|name\s*of\s*(?:the\s*)?(?:insured|proposer|policy\s*holder)|customer\s*name)\s*[:\-–|]?\s*(?:Mr\.?|Mrs\.?|Ms\.?|Shri|Smt\.?)?\s*([A-Za-z][A-Za-z\s\.]{2,45})/i
+          ]).split(/\b(?:address|dob|age|gender|email|mobile|phone|policy|pan|gst)\b/i)[0].trim();
+
+          let category = "";
+          if (/\b(two[\s\-]*wheeler|motor|vehicle|car|bike|scooter|chassis|engine\s*no|idv)\b/i.test(text)) category = "Bike/Vehicle";
+          else if (/\b(term\s*life|life\s*assured|death\s*benefit|sum\s*assured)\b/i.test(text)) category = "Term Life";
+          else if (/\b(lic|life\s*insurance\s*corporation)\b/i.test(text)) category = "LIC";
+          else if (/\b(group\s*health|corporate|employer|employee\s*id)\b/i.test(text)) category = "Corporate Insurance";
+          else if (/\b(health|mediclaim|hospitalization|sum\s*insured|tpa|ped)\b/i.test(text)) category = "Health";
+
+          const policyNumber = pick([
+            /(?:policy\s*(?:no\.?|number|id)|certificate\s*no\.?)\s*[:\-–]?\s*([A-Z0-9\/\-]{5,30})/i
+          ]);
+
+          const insurer = pick([
+            /\b(HDFC\s*ERGO|ICICI\s*(?:Lombard|Prudential)|Star\s*Health|Niva\s*Bupa|Care\s*Health|Tata\s*AIG|Bajaj\s*Allianz|New\s*India\s*Assurance|United\s*India|Oriental\s*Insurance|National\s*Insurance|LIC|SBI\s*(?:General|Life)|Acko|Digit|Aditya\s*Birla|Max\s*Life|Kotak|ManipalCigna)\b/i
+          ]);
+
+          const sumAssured = parseIndianAmount(pick([
+            /(?:sum\s*(?:insured|assured)|cover\s*amount|idv|insured\s*declared\s*value|\bSI\b)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?(?:\s*(?:Lakh|Lakhs|Lac|Crore|Crores))?)/i
+          ]));
+
+          const premium = parseIndianAmount(pick([
+            /(?:total\s*premium|gross\s*premium|net\s*premium|premium\s*payable|annual\s*premium|final\s*premium)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i
+          ]));
+
+          const periodMatch = text.match(
+            new RegExp(`(?:policy\\s*period|period\\s*of\\s*insurance|valid\\s*from|cover\\s*period)\\s*[:\\-–]?\\s*${DATE_RE}.{0,35}?${DATE_RE}`, "i")
+          );
+
+          const startDate = periodMatch
+            ? toISO(periodMatch[1])
+            : toISO(pick([new RegExp(`(?:start\\s*date|commencement\\s*date|policy\\s*from|risk\\s*start)\\s*[:\\-–]?\\s*${DATE_RE}`, "i")]));
+
+          const expiryDate = periodMatch
+            ? toISO(periodMatch[2])
+            : toISO(pick([new RegExp(`(?:expiry\\s*date|renewal\\s*date|end\\s*date|valid\\s*(?:till|upto)|maturity\\s*date)\\s*[:\\-–]?\\s*${DATE_RE}`, "i")]));
+
+          const helpline = pick([
+            /(?:toll[\s-]*free|helpline|customer\s*care|tpa\s*contact|support\s*no\.?)\s*[:\-–]?\s*(1[8-9]00[\s\-]?\d{3}[\s\-]?\d{3,4}|\d{10})/i,
+            /(1[8-9]00[\s\-]?\d{3}[\s\-]?\d{3,4})/
+          ]);
+
+          const emergencyEmail = pick([
+            /(?:claims?|care|support|helpdesk|email)\s*[:\-–]?\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[A-Za-z]{2,})/i,
+            /([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.(?:com|in|co\.in|org))/i
+          ]);
+
+          const waitInitial = pick([/(?:initial\s*waiting\s*period)\s*[:\-–]?\s*([0-9]+\s*(?:days?|months?|years?))/i]);
+          const waitPed = pick([/(?:pre[\s\-]*existing\s*(?:disease|condition)|PED)\s*(?:waiting\s*period)?\s*[:\-–]?\s*([0-9]+\s*(?:days?|months?|years?))/i]);
+
+          let nomineeName = "";
+          let nomineeRelation = "";
+          let nomineeAge = "";
+          let nomineeShare = "";
+          const relRe = /\b(spouse|wife|husband|son|daughter|father|mother|brother|sister|parent|child|legal\s*heir|self)\b/i;
+
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const m = line.match(/(?:nominee(?:'s)?\s*name|name\s*of\s*(?:the\s*)?nominee|beneficiary\s*name|nominee\s*details?)\s*[:\-–|]?\s*(.+)/i);
+            if (m && m[1] && !/^(relation|relationship|age|share|dob|nil|none|n\/a)$/i.test(m[1].trim())) {
+              const cand = m[1].split(/\s{2,}|\t|\||\b(?:relation|relationship|age|dob|share)\b/i)[0].trim();
+              if (cand.length >= 2) nomineeName = cand;
+            } else if (/^nominee\s*name$/i.test(line) && lines[i + 1]) {
+              nomineeName = lines[i + 1].split(/\s{2,}|\t|\|/)[0].trim();
+            }
+
+            if (/nominee|beneficiary|relation/i.test(line) || (i > 0 && /nominee/i.test(lines[i - 1]))) {
+              const rm = line.match(relRe);
+              if (rm && !nomineeRelation) nomineeRelation = rm[1];
+              const am = line.match(/\b(\d{1,2})\s*(?:yrs?|years?)\b/i);
+              if (am && !nomineeAge) nomineeAge = am[1];
+              const sm = line.match(/\b(\d{1,3})\s*%/);
+              if (sm && !nomineeShare) nomineeShare = `${sm[1]}%`;
             }
           }
-        }
 
-        async function ocrPdf(doc) {
-          if (!window.Tesseract) await new Promise((ok, fail) => {
-            const s = document.createElement("script");
-            s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
-            s.onload = ok; s.onerror = () => fail(new Error("OCR library did not load"));
-            document.head.appendChild(s);
-          });
-          let out = "";
-          for (let n = 1; n <= Math.min(doc.numPages, 4); n++) {
-            const page = await doc.getPage(n);
-            const viewport = page.getViewport({ scale: 2 });
-            const canvas = document.createElement("canvas");
-            canvas.width = viewport.width; canvas.height = viewport.height;
-            await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-            out += (await window.Tesseract.recognize(canvas, "eng")).data.text + "\n";
-          }
-          return out;
+          return {
+            holderName,
+            category,
+            policyNumber,
+            insurer,
+            sumAssured,
+            premium,
+            startDate,
+            expiryDate,
+            helpline,
+            emergencyEmail,
+            waitInitial,
+            waitPed,
+            nomineeName,
+            nomineeRelation,
+            nomineeAge,
+            nomineeShare
+          };
         }
 
         async function openPdfViewer(policyId) {
@@ -1928,7 +2300,7 @@
           try {
             const pdfjsLib = await ensurePdfJsLoaded();
             const arrayBuffer = await pdfBlob.arrayBuffer();
-            const pdf = await openPdfDoc(pdfjsLib, arrayBuffer);
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             container.innerHTML = "";
 
             for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
@@ -2002,6 +2374,8 @@
           $("p-tpa-name").value = p ? (p.tpaName || "") : "";
           $("p-helpline").value = p ? (p.helpline || "") : "";
           $("p-emergency-email").value = p ? (p.emergencyEmail || "") : "";
+          $("p-agent-name").value = p ? (p.agentName || "") : "";
+          $("p-agent-phone").value = p ? (p.agentPhone || "") : "";
           $("p-nominee-name").value = p ? (p.nomineeName || "") : "";
           $("p-nominee-rel").value = p ? (p.nomineeRelation || "") : "";
           $("p-nominee-age").value = p ? (p.nomineeAge || "") : "";
@@ -2070,18 +2444,14 @@
           try {
             const pdfjsLib = await ensurePdfJsLoaded();
             const buf = await file.arrayBuffer();
-            const doc = await openPdfDoc(pdfjsLib, buf);
+            const doc = await pdfjsLib.getDocument({ data: buf }).promise;
             const pages = [];
             for (let p = 1; p <= Math.min(doc.numPages, 10); p++) {
               const page = await doc.getPage(p);
               const tc = await page.getTextContent();
               pages.push(buildOrderedLinesFromPdfPage(tc).join("\n"));
             }
-            let fullText = pages.join("\n");
-            if (fullText.replace(/\s/g, "").length < 200) {
-              $("p-pdf-status").textContent = "Scanned PDF: running OCR, please wait...";
-              fullText = await ocrPdf(doc);
-            }
+            const fullText = pages.join("\n");
 
             $("raw-text-box").classList.remove("hidden");
             $("p-raw-text").textContent = fullText.trim()
@@ -2113,26 +2483,25 @@
               ["p-nominee-age", f.nomineeAge],
               ["p-nominee-share", f.nomineeShare]
             ];
-            let filledCount = 0;
-            for (const [id, val] of mapping) {
+            let filled = 0;
+            for (const [elId, val] of mapping) {
               if (val) {
-                setExtractedField(id, val);
-                filledCount++;
+                setExtractedField(elId, val);
+                filled++;
               }
             }
-
-            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) • Extracted ${filledCount} field(s).`;
-            toast(`Extracted ${filledCount} field(s) from PDF.`, filledCount > 0 ? "success" : "warning");
+            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) — ${filled} field(s) extracted.`;
+            toast(`Extracted ${filled} field(s) from PDF.`, filled > 0 ? "success" : "info");
           } catch (err) {
-            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) — ready to save.`;
-            toast(`PDF attached (extraction skipped: ${err.message}).`, "warning");
+            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) — extraction skipped.`;
+            toast(`PDF attached (could not parse text: ${err.message}).`, "warning");
           }
         }
+
         async function syncPolicyToGoogleSheet(policy, action = "upsert") {
-          const url = String(localStorage.getItem(KEYS.webhook) || state.webhookUrl || "").trim();
-          if (!url || !url.includes("/exec")) return false;
+          if (!state.webhookUrl || !state.webhookUrl.includes("/exec")) return false;
           try {
-            await fetch(url, {
+            await fetch(state.webhookUrl, {
               method: "POST",
               mode: "no-cors",
               headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -2143,54 +2512,125 @@
                 insurer: policy.insurer || "",
                 policyNumber: policy.policyNumber || "",
                 expiryDate: policy.expiryDate || "",
-                premium: policy.premium || "",
+                premium: policy.premium || 0,
                 helpline: policy.helpline || "",
-                reminderEmail: policy.reminderEmail || ""
+                reminderEmail: policy.reminderEmail || (state.session ? state.session.email : "")
               })
             });
             return true;
-          } catch {
+          } catch (err) {
+            console.warn("Google Sheet sync error:", err);
             return false;
           }
         }
 
         function handleSaveWebhook(inputId, statusId) {
-          const url = $(inputId).value.trim();
+          const val = $(inputId).value.trim();
           const status = $(statusId);
-          if (url && !url.includes("/exec")) {
-            return showBanner(status, "Please enter a Google Apps Script URL ending in /exec.", "err");
+          if (val && !val.includes("/exec")) {
+            return showBanner(status, "Please enter a valid Google Apps Script Web App URL ending in /exec.", "err");
           }
-          state.webhookUrl = url;
-          try { localStorage.setItem(KEYS.webhook, url); } catch {}
+          state.webhookUrl = val;
+          try { localStorage.setItem(KEYS.webhook, val); } catch {}
           syncWindowNameBackup();
           syncWebhookInputs();
-          showBanner(status, url ? "Webhook URL saved locally." : "Webhook URL cleared.", "ok");
+          showBanner(status, val ? "Webhook URL saved." : "Webhook URL cleared.", "ok");
         }
 
         async function handleTestWebhook(inputId, statusId) {
+          const val = $(inputId).value.trim();
           const status = $(statusId);
-          const url = $(inputId).value.trim() || state.webhookUrl;
-          if (!url || !url.includes("/exec")) {
-            return showBanner(status, "Save your /exec URL first before testing.", "err");
+          if (!val || !val.includes("/exec")) {
+            return showBanner(status, "Save a valid /exec URL first.", "err");
           }
-          state.webhookUrl = url;
-          try { localStorage.setItem(KEYS.webhook, url); } catch {}
+          state.webhookUrl = val;
+          try { localStorage.setItem(KEYS.webhook, val); } catch {}
           syncWebhookInputs();
           const ok = await syncPolicyToGoogleSheet({
-            holderName: "Sync Test",
+            holderName: "Test User",
             category: "Health",
-            insurer: "Test Insurer",
-            policyNumber: "TEST0001",
-            expiryDate: isoOffset(7),
+            insurer: "InsuranceVault Test Sync",
+            policyNumber: "TEST-0001",
+            expiryDate: isoOffset(30),
             premium: 1000,
             helpline: "1800-000-0000",
-            reminderEmail: state.session ? state.session.email : "admin@gmail.com"
+            reminderEmail: state.session ? state.session.email : ""
           });
-          showBanner(
-            status,
-            ok ? "Request sent. Delivery cannot be confirmed here, so check your Sheet." : "Sync request failed.",
-            ok ? "ok" : "err"
+          showBanner(status, ok ? "Sample row sent! Check your Google Sheet." : "Failed to reach webhook URL.", ok ? "ok" : "err");
+        }
+
+        function openEmergencyMode() {
+          const healthPolicies = state.policies.filter((p) =>
+            p.category === "Health" || p.category === "Corporate Insurance"
           );
+          const list = healthPolicies.length ? healthPolicies : state.policies;
+          $("emergency-body").innerHTML = list.length
+            ? list.map((p) => {
+                const hasPdf = Boolean(p.hasPdf || pdfMemoryCache.has(p.id));
+                const telHref = `tel:${String(p.helpline || "").replace(/[^+\d]/g, "")}`;
+                const agentTel = `tel:${String(p.agentPhone || "").replace(/[^+\d]/g, "")}`;
+                return `
+                  <div class="card" style="border-left:5px solid #dc2626; display:flex; flex-direction:column; gap:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                      <div>
+                        <div style="font-size:16px; font-weight:800;">${esc(p.insurer)}</div>
+                        <div style="font-size:13px; color:var(--text-muted);">${esc(p.holderName)} • ${esc(p.category)}</div>
+                      </div>
+                      <span class="badge badge-red">Cover: ${formatINR(p.sumAssured)}</span>
+                    </div>
+                    <div class="kv-grid">
+                      <div><div class="kv-k">Policy No. (Unmasked)</div><div class="kv-v mono">${esc(p.policyNumber || "N/A")}</div></div>
+                      <div><div class="kv-k">TPA / Care Desk</div><div class="kv-v">${esc(p.tpaName || "Direct Insurer Desk")}</div></div>
+                      <div><div class="kv-k">Nominee</div><div class="kv-v">${esc(p.nomineeName || "N/A")}</div></div>
+                      <div><div class="kv-k">Expiry Date</div><div class="kv-v">${esc(p.expiryDate || "N/A")}</div></div>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                      ${p.helpline ? `<a class="btn btn-sm" style="background:#dc2626; color:#fff;" href="${esc(telHref)}">Call Helpline: ${esc(p.helpline)}</a>` : ""}
+                      ${p.agentPhone ? `<a class="btn btn-soft btn-sm" href="${esc(agentTel)}">Call Agent${p.agentName ? `: ${esc(p.agentName)}` : ""}</a>` : ""}
+                      ${hasPdf ? `<button type="button" class="btn btn-indigo-soft btn-sm" data-view-pdf="${esc(p.id)}">Open PDF</button>` : ""}
+                    </div>
+                  </div>
+                `;
+              }).join("")
+            : `<div class="card" style="color:var(--text-muted);">No policies found yet.</div>`;
+          $("modal-emergency").classList.remove("hidden");
+        }
+
+        function printEmergencySummary() {
+          const rows = state.policies.map((p) => `
+            <tr>
+              <td>${esc(p.holderName)}</td>
+              <td>${esc(p.category)}</td>
+              <td>${esc(p.insurer)}</td>
+              <td style="font-family:monospace;">${esc(p.policyNumber || "N/A")}</td>
+              <td>${formatINR(p.sumAssured)}</td>
+              <td>${esc(p.expiryDate || "N/A")}</td>
+              <td>${esc(p.nomineeName || "N/A")}</td>
+              <td>${esc(p.helpline || "N/A")}</td>
+              <td>${esc(p.agentName || "")} ${esc(p.agentPhone || "")}</td>
+            </tr>
+          `).join("");
+          const win = window.open("", "_blank");
+          if (!win) return toast("Pop-up blocked. Allow pop-ups to print the summary.", "warning");
+          win.document.write(`<!DOCTYPE html><html><head><title>Family Emergency Insurance Summary</title>
+            <style>
+              body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
+              h1 { margin: 0 0 6px; font-size: 20px; }
+              p { margin: 0 0 16px; color: #475569; font-size: 12.5px; }
+              table { width: 100%; border-collapse: collapse; font-size: 12px; }
+              th, td { border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; }
+              th { background: #f1f5f9; }
+              @media print { button { display: none; } }
+            </style><\/head><body>
+            <button onclick="window.print()" style="float:right; padding:6px 12px; cursor:pointer;">Print / Save PDF</button>
+            <h1>InsuranceVault — Family Emergency Summary</h1>
+            <p>Generated on ${new Date().toLocaleDateString("en-IN")} • Keep a copy with your family emergency documents.</p>
+            <table><thead><tr>
+              <th>Holder</th><th>Category</th><th>Insurer</th><th>Policy No.</th>
+              <th>Cover</th><th>Expiry</th><th>Nominee</th><th>Helpline</th><th>Agent</th>
+            </tr></thead><tbody>${rows}</tbody></table>
+            <\/body><\/html>`);
+          win.document.close();
         }
 
         function sendGmailReminder(p, milestone) {
@@ -2210,7 +2650,7 @@
             `• Premium: ${formatINR(p.premium)}\n` +
             `• Helpline: ${p.helpline || "N/A"}\n`
           );
-          window.location.href = `mailto:${to.split(",").map((x) => x.trim()).filter(Boolean).join(",")}?subject=${subject}&body=${body}`;
+          window.location.href = `mailto:${encodeURIComponent(to)}?subject=${subject}&body=${body}`;
         }
 
         function buildICS(policies) {
@@ -2221,7 +2661,6 @@
             lines.push(
               "BEGIN:VEVENT",
               `UID:${p.id}-${dt}@insurancevault`,
-              "DTSTAMP:" + new Date().toISOString().replace(/[-:]|\.\d+/g, ""),
               `DTSTART;VALUE=DATE:${dt}`,
               `SUMMARY:Renew ${p.insurer} (${p.holderName})`,
               `DESCRIPTION:Policy ${p.policyNumber} | Premium ${p.premium} | Helpline ${p.helpline || ""}`,
@@ -2324,6 +2763,8 @@
             tpaName: $("p-tpa-name").value.trim(),
             helpline: $("p-helpline").value.trim(),
             emergencyEmail: $("p-emergency-email").value.trim(),
+            agentName: $("p-agent-name").value.trim(),
+            agentPhone: $("p-agent-phone").value.trim(),
             nomineeName: $("p-nominee-name").value.trim(),
             nomineeRelation: $("p-nominee-rel").value.trim(),
             nomineeAge: $("p-nominee-age").value.trim(),
@@ -2345,7 +2786,7 @@
             toast("Policy saved to vault.", "success");
           }
           persistAll();
-          if (cloudSync) cloudSync.savePolicy(rec).catch((err) => toast("Not saved to cloud: " + err.message, "error"));
+          if (cloudSync) cloudSync.savePolicy(rec).catch(() => {});
           try { localStorage.removeItem(DRAFT_KEY); } catch {}
           $("modal-policy").classList.add("hidden");
           renderAll();
@@ -2403,7 +2844,6 @@
             if (Array.isArray(parsed.members) && parsed.members.length > 0) state.members = parsed.members;
             persistAll();
             renderAll();
-            if (cloudSync && isAdmin()) state.policies.forEach((p) => cloudSync.savePolicy(p).catch(() => {}));
             toast("JSON backup imported successfully.", "success");
           } catch {
             toast("Invalid JSON backup file.", "error");
@@ -2469,9 +2909,8 @@
           if (!btn) return;
 
           if (btn.dataset.filterHolder !== undefined) {
-            state.memberFilter = btn.dataset.filterHolder;
-            const sel = $("filter-member");
-            if (sel) sel.value = state.memberFilter;
+            state.memberFilter = btn.dataset.filterHolder || "";
+            $("filter-member").value = state.memberFilter;
             renderFamilySummaryStrip();
             renderPolicies();
             return;
@@ -2530,6 +2969,11 @@
         document.querySelectorAll(".tab-btn").forEach((b) => {
           b.addEventListener("click", () => switchTab(b.dataset.tab));
         });
+        $("btn-emergency-mode").addEventListener("click", openEmergencyMode);
+        $("btn-print-summary").addEventListener("click", printEmergencySummary);
+        $("btn-emergency-print").addEventListener("click", printEmergencySummary);
+        $("btn-close-emergency").addEventListener("click", () => $("modal-emergency").classList.add("hidden"));
+        $("btn-close-emergency-footer").addEventListener("click", () => $("modal-emergency").classList.add("hidden"));
         $("btn-add-policy").addEventListener("click", () => openPolicyModal(null));
         $("btn-sign-out").addEventListener("click", () => {
           signOut();
@@ -2581,7 +3025,6 @@
         pdfInput.addEventListener("change", (e) => {
           const file = e.target.files && e.target.files[0];
           if (file) handlePdfUpload(file);
-          pdfInput.value = "";
         });
         dropzone.addEventListener("dragover", (e) => {
           e.preventDefault();
@@ -2593,7 +3036,6 @@
           dropzone.classList.remove("drag");
           const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
           if (file) handlePdfUpload(file);
-          pdfInput.value = "";
         });
 
         const activeSess = readPersistentSession() || state.session;
