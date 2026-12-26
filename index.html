@@ -1174,6 +1174,11 @@
       if (!cfg) return null;
 
       try {
+        const app = initializeApp(cfg);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const provider = new GoogleAuthProvider();
+
         const policiesCol = () => collection(db, "vaults", "family", "policies");
         const membersCol = () => collection(db, "vaults", "family", "members");
         const memberDoc = (email) => doc(db, "vaults", "family", "members", String(email).trim().toLowerCase());
