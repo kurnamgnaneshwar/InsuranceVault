@@ -1907,12 +1907,26 @@
 
         function toISO(raw) {
           if (!raw) return "";
-          const s = raw.trim();
+          const s = String(raw).trim().replace(/,/g, "");
           if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-          const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-          if (!m) return "";
-          const year = m[3].length === 2 ? `20${m[3]}` : m[3];
-          return `${year}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+          const num = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+          if (num) {
+            const year = num[3].length === 2 ? `20${num[3]}` : num[3];
+            return `${year}-${num[2].padStart(2, "0")}-${num[1].padStart(2, "0")}`;
+          }
+          const months = {
+            jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+            jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
+          };
+          const dmy = s.match(/^(\d{1,2})[\s\-\/\.]+([A-Za-z]{3,9})[\s\-\/\.]+(\d{2,4})$/);
+          if (dmy) {
+            const mm = months[dmy[2].slice(0, 3).toLowerCase()];
+            if (mm) {
+              const year = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+              return `${year}-${mm}-${dmy[1].padStart(2, "0")}`;
+            }
+          }
+          return "";
         }
 
         function parseIndianAmount(raw) {
@@ -1938,37 +1952,55 @@
             return "";
           };
 
+          const DATE_RE = "(\\d{1,2}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[\\s\\-\\/\\.]+[A-Za-z]{3,9}[\\s\\-\\/\\.,]+\\d{2,4})";
+
+          const holderName = pick([
+            /(?:policy\s*holder(?:'s)?\s*name|proposer(?:'s)?\s*name|insured(?:'s)?\s*name|name\s*of\s*(?:the\s*)?(?:insured|proposer|policy\s*holder)|customer\s*name)\s*[:\-–|]?\s*(?:Mr\.?|Mrs\.?|Ms\.?|Shri|Smt\.?)?\s*([A-Za-z][A-Za-z\s\.]{2,45})/i
+          ]).split(/\b(?:address|dob|age|gender|email|mobile|phone|policy|pan|gst)\b/i)[0].trim();
+
+          let category = "";
+          if (/\b(two[\s\-]*wheeler|motor|vehicle|car|bike|scooter|chassis|engine\s*no|idv)\b/i.test(text)) category = "Bike/Vehicle";
+          else if (/\b(term\s*life|life\s*assured|death\s*benefit|sum\s*assured)\b/i.test(text)) category = "Term Life";
+          else if (/\b(lic|life\s*insurance\s*corporation)\b/i.test(text)) category = "LIC";
+          else if (/\b(group\s*health|corporate|employer|employee\s*id)\b/i.test(text)) category = "Corporate Insurance";
+          else if (/\b(health|mediclaim|hospitalization|sum\s*insured|tpa|ped)\b/i.test(text)) category = "Health";
+
           const policyNumber = pick([
             /(?:policy\s*(?:no\.?|number|id)|certificate\s*no\.?)\s*[:\-–]?\s*([A-Z0-9\/\-]{5,30})/i
           ]);
 
           const insurer = pick([
-            /\b(HDFC\s*ERGO|ICICI\s*(?:Lombard|Prudential)|Star\s*Health|Niva\s*Bupa|Care\s*Health|Tata\s*AIG|Bajaj\s*Allianz|New\s*India\s*Assurance|United\s*India|Oriental\s*Insurance|National\s*Insurance|LIC|SBI\s*(?:General|Life)|Acko|Digit)\b/i
+            /\b(HDFC\s*ERGO|ICICI\s*(?:Lombard|Prudential)|Star\s*Health|Niva\s*Bupa|Care\s*Health|Tata\s*AIG|Bajaj\s*Allianz|New\s*India\s*Assurance|United\s*India|Oriental\s*Insurance|National\s*Insurance|LIC|SBI\s*(?:General|Life)|Acko|Digit|Aditya\s*Birla|Max\s*Life|Kotak|ManipalCigna)\b/i
           ]);
 
           const sumAssured = parseIndianAmount(pick([
-            /(?:sum\s*(?:insured|assured)|cover\s*amount|SI)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?(?:\s*(?:Lakh|Lakhs|Lac|Crore|Crores))?)/i
+            /(?:sum\s*(?:insured|assured)|cover\s*amount|idv|insured\s*declared\s*value|\bSI\b)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?(?:\s*(?:Lakh|Lakhs|Lac|Crore|Crores))?)/i
           ]));
 
           const premium = parseIndianAmount(pick([
-            /(?:total\s*premium|gross\s*premium|net\s*premium|premium\s*payable|annual\s*premium)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i
+            /(?:total\s*premium|gross\s*premium|net\s*premium|premium\s*payable|annual\s*premium|final\s*premium)\s*[:\-–]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i
           ]));
 
           const periodMatch = text.match(
-            /(?:policy\s*period|period\s*of\s*insurance|valid\s*from)\s*[:\-–]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2}).{0,30}?(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i
+            new RegExp(`(?:policy\\s*period|period\\s*of\\s*insurance|valid\\s*from|cover\\s*period)\\s*[:\\-–]?\\s*${DATE_RE}.{0,35}?${DATE_RE}`, "i")
           );
 
           const startDate = periodMatch
             ? toISO(periodMatch[1])
-            : toISO(pick([/(?:start\s*date|commencement\s*date|policy\s*from)\s*[:\-–]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i]));
+            : toISO(pick([new RegExp(`(?:start\\s*date|commencement\\s*date|policy\\s*from|risk\\s*start)\\s*[:\\-–]?\\s*${DATE_RE}`, "i")]));
 
           const expiryDate = periodMatch
             ? toISO(periodMatch[2])
-            : toISO(pick([/(?:expiry\s*date|renewal\s*date|end\s*date|valid\s*(?:till|upto))\s*[:\-–]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i]));
+            : toISO(pick([new RegExp(`(?:expiry\\s*date|renewal\\s*date|end\\s*date|valid\\s*(?:till|upto)|maturity\\s*date)\\s*[:\\-–]?\\s*${DATE_RE}`, "i")]));
 
           const helpline = pick([
-            /(?:toll[\s-]*free|helpline|customer\s*care|tpa\s*contact)\s*[:\-–]?\s*(1[8-9]00[\s\-]?\d{3}[\s\-]?\d{3,4}|\d{10})/i,
+            /(?:toll[\s-]*free|helpline|customer\s*care|tpa\s*contact|support\s*no\.?)\s*[:\-–]?\s*(1[8-9]00[\s\-]?\d{3}[\s\-]?\d{3,4}|\d{10})/i,
             /(1[8-9]00[\s\-]?\d{3}[\s\-]?\d{3,4})/
+          ]);
+
+          const emergencyEmail = pick([
+            /(?:claims?|care|support|helpdesk|email)\s*[:\-–]?\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[A-Za-z]{2,})/i,
+            /([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.(?:com|in|co\.in|org))/i
           ]);
 
           const waitInitial = pick([/(?:initial\s*waiting\s*period)\s*[:\-–]?\s*([0-9]+\s*(?:days?|months?|years?))/i]);
@@ -2001,6 +2033,8 @@
           }
 
           return {
+            holderName,
+            category,
             policyNumber,
             insurer,
             sumAssured,
@@ -2008,6 +2042,7 @@
             startDate,
             expiryDate,
             helpline,
+            emergencyEmail,
             waitInitial,
             waitPed,
             nomineeName,
@@ -2200,22 +2235,34 @@
             }
 
             const f = extractPolicyFields(fullText);
-            setExtractedField("p-number", f.policyNumber);
-            setExtractedField("p-insurer", f.insurer);
-            setExtractedField("p-sum", f.sumAssured);
-            setExtractedField("p-premium", f.premium);
-            setExtractedField("p-start", f.startDate);
-            setExtractedField("p-expiry", f.expiryDate);
-            setExtractedField("p-helpline", f.helpline);
-            setExtractedField("p-wait-initial", f.waitInitial);
-            setExtractedField("p-wait-ped", f.waitPed);
-            setExtractedField("p-nominee-name", f.nomineeName);
-            setExtractedField("p-nominee-rel", f.nomineeRelation);
-            setExtractedField("p-nominee-age", f.nomineeAge);
-            setExtractedField("p-nominee-share", f.nomineeShare);
+            const mapping = [
+              ["p-holder", f.holderName],
+              ["p-category", f.category],
+              ["p-number", f.policyNumber],
+              ["p-insurer", f.insurer],
+              ["p-sum", f.sumAssured],
+              ["p-premium", f.premium],
+              ["p-start", f.startDate],
+              ["p-expiry", f.expiryDate],
+              ["p-helpline", f.helpline],
+              ["p-emergency-email", f.emergencyEmail],
+              ["p-wait-initial", f.waitInitial],
+              ["p-wait-ped", f.waitPed],
+              ["p-nominee-name", f.nomineeName],
+              ["p-nominee-rel", f.nomineeRelation],
+              ["p-nominee-age", f.nomineeAge],
+              ["p-nominee-share", f.nomineeShare]
+            ];
+            let filledCount = 0;
+            for (const [id, val] of mapping) {
+              if (val) {
+                setExtractedField(id, val);
+                filledCount++;
+              }
+            }
 
-            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) • Fields extracted for review.`;
-            toast("PDF fields extracted and highlighted.", "success");
+            $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) • Extracted ${filledCount} field(s).`;
+            toast(`Extracted ${filledCount} field(s) from PDF.`, filledCount > 0 ? "success" : "warning");
           } catch (err) {
             $("p-pdf-status").textContent = `Attached: ${file.name} (${formatBytes(file.size)}) — ready to save.`;
             toast(`PDF attached (extraction skipped: ${err.message}).`, "warning");
