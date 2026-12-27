@@ -32,7 +32,7 @@
       --shadow-lg: 0 24px 56px -12px rgba(15, 23, 42, 0.30);
     }
 
-* { box-sizing: border-box; }
+    * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
@@ -1020,7 +1020,7 @@
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/>
               <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.86-3c-1.07.72-2.44 1.15-3.42 1.15-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
             </svg>
-            Sign in with Google
+            <span id="google-btn-label">Sign in with Google</span>
           </button>
           <div id="google-login-error" class="banner banner-err hidden" style="margin-top:10px;"></div>
         </div>
@@ -1536,6 +1536,8 @@
       getAuth,
       GoogleAuthProvider,
       signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
       signOut as fbSignOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -1574,7 +1576,7 @@
       return MANUAL_FIREBASE_CONFIG;
     }
 
-    async function initCloudSync() {
+    function initCloudSync() {
       const cfg = resolveFirebaseConfig();
       if (!cfg) return null;
 
@@ -1583,6 +1585,7 @@
         const auth = getAuth(app);
         const db = getFirestore(app);
         const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
 
         const policiesCol = () => collection(db, "vaults", "family", "policies");
         const membersCol = () => collection(db, "vaults", "family", "members");
@@ -1606,27 +1609,60 @@
           return set;
         }
 
-        return {
+        async function verifyAllowedUser(user) {
+          const email = String(user?.email || "").trim().toLowerCase();
+          if (!email) {
+            await fbSignOut(auth);
+            throw new Error("Google account did not provide an email address.");
+          }
+          if (email !== admin) {
+            let allowed = getAllowedEmails().has(email);
+            if (!allowed) {
+              try {
+                const snap = await getDoc(memberDoc(email));
+                allowed = snap.exists();
+              } catch {}
+            }
+            if (!allowed) {
+              await fbSignOut(auth);
+              throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
+            }
+          }
+          return user;
+        }
+
+        const client = {
           auth,
           adminEmail: admin,
           getAllowedEmails,
+          verifyAllowedUser,
+          async checkRedirectResult() {
+            const cred = await getRedirectResult(auth);
+            if (!cred || !cred.user) return null;
+            return await verifyAllowedUser(cred.user);
+          },
           async signInWithGoogle() {
-            const cred = await signInWithPopup(auth, provider);
-            const email = String(cred.user?.email || "").trim().toLowerCase();
-            if (email !== admin) {
-              let allowed = getAllowedEmails().has(email);
-              if (!allowed) {
-                try {
-                  const snap = await getDoc(memberDoc(email));
-                  allowed = snap.exists();
-                } catch {}
+            // Invoke signInWithPopup synchronously inside the user click gesture
+            // to prevent browsers from blocking the popup.
+            try {
+              const cred = await signInWithPopup(auth, provider);
+              const user = await verifyAllowedUser(cred.user);
+              return { status: "ok", user };
+            } catch (err) {
+              const code = err?.code || "";
+              // Automatically fall back to redirect flow if popup is blocked or unsupported (e.g., mobile/in-app browsers)
+              if (
+                code === "auth/popup-blocked" ||
+                code === "auth/operation-not-supported-in-this-environment"
+              ) {
+                await signInWithRedirect(auth, provider);
+                return { status: "redirecting" };
               }
-              if (!allowed) {
-                await fbSignOut(auth);
-                throw new Error(`Access denied for ${email}. Only the Admin and family emails added in Family & Security can sign in.`);
+              if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+                return { status: "cancelled" };
               }
+              throw err;
             }
-            return cred.user;
           },
           async signOutGoogle() {
             await fbSignOut(auth);
@@ -1693,6 +1729,9 @@
             await setDoc(settingsDoc(), settings, { merge: true });
           }
         };
+
+        window.__ivCloudClient = client;
+        return client;
       } catch (err) {
         console.warn("Firebase init skipped:", err);
         window.__ivCloudError = err;
@@ -1700,7 +1739,8 @@
       }
     }
 
-    window.__ivCloudReady = initCloudSync();
+    const readyClient = initCloudSync();
+    window.__ivCloudReady = Promise.resolve(readyClient);
   </script>
 
   <script>
@@ -1852,7 +1892,10 @@
         let dbPromise = null;
         let activeDetailId = null;
         let inactivityTimer = null;
-        let cloudSync = null;
+        let cloudSync = window.__ivCloudClient || null;
+        let cloudUnsubs = [];
+        let cloudAuthBound = false;
+        let googleSignInBusy = false;
 
         function safeReadJSON(key, fallback) {
           try {
@@ -1955,12 +1998,18 @@
           syncWindowNameBackup();
         }
 
-        function attachCloudSync() {
-          if (!window.__ivCloudReady) return;
-          window.__ivCloudReady.then((client) => {
-            if (!client) return;
-            cloudSync = client;
+        function detachCloudListeners() {
+          cloudUnsubs.forEach((fn) => {
+            try { if (typeof fn === "function") fn(); } catch {}
+          });
+          cloudUnsubs = [];
+        }
 
+        function attachCloudListeners(client) {
+          detachCloudListeners();
+          if (!client || !client.auth?.currentUser) return;
+
+          cloudUnsubs.push(
             client.subscribePolicies(
               (items) => {
                 if (!items.length) return;
@@ -1969,8 +2018,10 @@
                 if (state.session) renderAll();
               },
               (err) => console.warn("Policy sync error:", err)
-            );
+            )
+          );
 
+          cloudUnsubs.push(
             client.subscribeMembers(
               (items) => {
                 if (!items.length) return;
@@ -1979,8 +2030,10 @@
                 if (state.session) renderMembers();
               },
               (err) => console.warn("Member sync error:", err)
-            );
+            )
+          );
 
+          cloudUnsubs.push(
             client.subscribeSettings(
               (cfg) => {
                 if (typeof cfg.webhookUrl === "string" && cfg.webhookUrl.trim()) {
@@ -1991,7 +2044,75 @@
                 }
               },
               (err) => console.warn("Settings sync error:", err)
-            );
+            )
+          );
+        }
+
+        function formatFirebaseAuthError(err) {
+          const code = err?.code || "";
+          if (code === "auth/network-request-failed") {
+            return "Network error while contacting Google. Please check your internet connection and try again.";
+          }
+          if (code === "auth/unauthorized-domain") {
+            return `Domain "${window.location.hostname}" is not authorized in Firebase Auth. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+          }
+          if (code === "auth/too-many-requests") {
+            return "Too many sign-in attempts. Please wait a minute and try again.";
+          }
+          if (code === "auth/user-disabled") {
+            return "This Google account has been disabled.";
+          }
+          return err?.message || "Google Sign-In failed. Please try again.";
+        }
+
+        function bindCloudAuthLifecycle(client) {
+          if (!client || cloudAuthBound) return;
+          cloudAuthBound = true;
+          cloudSync = client;
+
+          // Complete redirect sign-in if the user was redirected back from Google
+          if (client.checkRedirectResult) {
+            client.checkRedirectResult()
+              .then((redirectUser) => {
+                if (!redirectUser) return;
+                saveSession(redirectUser);
+                attachCloudListeners(client);
+                enterApp();
+                toast(`Welcome back, ${state.session.name}!`, "success");
+              })
+              .catch((err) => {
+                showBanner($("google-login-error"), formatFirebaseAuthError(err), "err");
+              });
+          }
+
+          // Keep Firestore subscriptions cleanly bound to Firebase Auth state
+          client.onAuth(async (fbUser) => {
+            if (!fbUser) {
+              detachCloudListeners();
+              return;
+            }
+            try {
+              await client.verifyAllowedUser(fbUser);
+              attachCloudListeners(client);
+              if (!state.session) {
+                saveSession(fbUser);
+                enterApp();
+              }
+            } catch (err) {
+              detachCloudListeners();
+              showBanner($("google-login-error"), formatFirebaseAuthError(err), "err");
+            }
+          });
+        }
+
+        function attachCloudSync() {
+          if (window.__ivCloudClient) {
+            bindCloudAuthLifecycle(window.__ivCloudClient);
+            return;
+          }
+          if (!window.__ivCloudReady) return;
+          window.__ivCloudReady.then((client) => {
+            if (client) bindCloudAuthLifecycle(client);
           });
         }
         attachCloudSync();
@@ -2164,7 +2285,6 @@
               return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
             }
           } catch {}
-          // Fallback deterministic hash if WebCrypto is unavailable
           let h = 2166136261;
           for (let i = 0; i < clean.length; i++) {
             h ^= clean.charCodeAt(i);
@@ -2223,7 +2343,6 @@
           });
         });
 
-        // Email + Password Log In
         $("login-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           hideBanner($("auth-feedback"));
@@ -2246,7 +2365,6 @@
           toast(`Welcome back, ${acc.name}!`, "success");
         });
 
-        // New User Sign Up with Non-Personal Security Questions
         $("signup-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           hideBanner($("auth-feedback"));
@@ -2295,7 +2413,6 @@
           accounts.push(newAcc);
           writeLocalAccounts(accounts);
 
-          // Ensure new user is also listed in family members
           if (!state.members.some((m) => String(m.email || "").trim().toLowerCase() === email)) {
             const role = email === "kurnamgnaneshwar@gmail.com" ? "admin" : "member";
             state.members.push({ id: `m-${Date.now()}`, name, email, role });
@@ -2308,7 +2425,6 @@
           toast(`Account created! Welcome to InsuranceVault, ${name}.`, "success");
         });
 
-        // Forgot Password — Step 1: Find Account & Display Non-Personal Recovery Questions
         let forgotTargetEmail = "";
         $("forgot-lookup-form").addEventListener("submit", (e) => {
           e.preventDefault();
@@ -2327,7 +2443,6 @@
           showBanner($("auth-feedback"), "Account found! Answer both recovery questions below to reset your password.", "info");
         });
 
-        // Forgot Password — Step 2: Verify Answers & Reset Password
         $("forgot-reset-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           hideBanner($("auth-feedback"));
@@ -2390,7 +2505,6 @@
           $("session-role-badge").textContent = isAdmin() ? "Admin" : "Family Member";
           $("session-role-badge").className = isAdmin() ? "badge badge-indigo" : "badge badge-neutral";
 
-          // Milestone 2: Any signed-in member can add & edit policies; only Admin can delete or manage members
           $("btn-add-policy").classList.remove("hidden");
           const adminWebhookCard = $("admin-webhook-card");
           if (adminWebhookCard) adminWebhookCard.classList.toggle("hidden", !isAdmin());
@@ -2408,6 +2522,7 @@
 
         async function handleSignOut(reason) {
           clearTimeout(inactivityTimer);
+          detachCloudListeners();
           state.session = null;
           try {
             localStorage.removeItem(SESSION_KEY);
@@ -2419,10 +2534,13 @@
           }
           $("app-shell").classList.add("hidden");
           $("auth-screen").classList.remove("hidden");
+          hideBanner($("auth-feedback"));
+          hideBanner($("google-login-error"));
           if (reason) toast(reason, "info");
         }
 
         async function waitForCloudReady(timeoutMs = 8000) {
+          if (window.__ivCloudClient) return window.__ivCloudClient;
           const started = Date.now();
           while (!window.__ivCloudReady && Date.now() - started < timeoutMs) {
             await new Promise((r) => setTimeout(r, 100));
@@ -2432,29 +2550,49 @@
         }
 
         $("btn-google-signin").addEventListener("click", async () => {
+          if (googleSignInBusy) return;
           const btn = $("btn-google-signin");
+          const label = $("google-btn-label");
           const errEl = $("google-login-error");
+          hideBanner($("auth-feedback"));
           hideBanner(errEl);
+
+          googleSignInBusy = true;
           btn.disabled = true;
-          btn.textContent = "Signing in...";
+          if (label) label.textContent = "Signing in...";
+
           try {
-            if (!cloudSync) {
-              cloudSync = await waitForCloudReady(8000);
-            }
-            if (!cloudSync || !cloudSync.signInWithGoogle) {
+            // Grab already-initialized client synchronously so signInWithPopup stays inside the click gesture
+            const client = cloudSync || window.__ivCloudClient || await waitForCloudReady(8000);
+            if (!client || !client.signInWithGoogle) {
               const reason = window.__ivCloudError ? ` (${window.__ivCloudError.message})` : "";
-              throw new Error(`Firebase Auth is not ready yet. Please refresh and try again.${reason}`);
+              throw new Error(`Google Sign-In is still initializing. Please refresh and try again.${reason}`);
             }
-            const user = await cloudSync.signInWithGoogle();
-            saveSession(user);
-            attachCloudSync();
-            enterApp();
-            toast(`Welcome back, ${state.session.name}!`, "success");
+            cloudSync = client;
+            bindCloudAuthLifecycle(client);
+
+            const res = await client.signInWithGoogle();
+            if (res?.status === "redirecting") {
+              if (label) label.textContent = "Redirecting to Google...";
+              showBanner(errEl, "Popup was blocked by your browser — seamlessly redirecting to Google Sign-In...", "info");
+              return;
+            }
+            if (res?.status === "cancelled") {
+              showBanner(errEl, "Sign-in window was closed. Click 'Sign in with Google' whenever you're ready.", "info");
+              return;
+            }
+            if (res?.user) {
+              saveSession(res.user);
+              attachCloudListeners(client);
+              enterApp();
+              toast(`Welcome back, ${state.session.name}!`, "success");
+            }
           } catch (err) {
-            showBanner(errEl, err?.message || "Google Sign-In failed. Please try again.", "err");
+            showBanner(errEl, formatFirebaseAuthError(err), "err");
           } finally {
+            googleSignInBusy = false;
             btn.disabled = false;
-            btn.textContent = "Sign in with Google";
+            if (label) label.textContent = "Sign in with Google";
           }
         });
 
@@ -2905,36 +3043,29 @@
            POLICY DETAIL MODAL (MILESTONE 2: COVERAGE, HOSPITALS, CLAIMS)
            ========================================================= */
         const CURATED_HOSPITALS = [
-          // Telangana / Hyderabad / Sangareddy / Medak (50xxxx)
           { prefix: "50", city: "Hyderabad / Telangana", name: "Apollo Hospitals, Jubilee Hills", pincode: "500033", address: "Road No. 72, Film Nagar, Jubilee Hills, Hyderabad", phone: "040-23607777", cashless: true },
           { prefix: "50", city: "Hyderabad / Telangana", name: "AIG Hospitals, Gachibowli", pincode: "500032", address: "Mindspace Road, Gachibowli, Hyderabad", phone: "040-42444222", cashless: true },
           { prefix: "50", city: "Hyderabad / Telangana", name: "Yashoda Hospitals, Somajiguda / Secunderabad", pincode: "500082", address: "Raj Bhavan Rd, Somajiguda, Hyderabad", phone: "040-45674567", cashless: true },
           { prefix: "50", city: "Hyderabad / Telangana", name: "KIMS Hospitals, Secunderabad", pincode: "500003", address: "1-8-31/1, Minister Rd, Secunderabad", phone: "040-44885000", cashless: true },
           { prefix: "50", city: "Hyderabad / Telangana", name: "CARE Hospitals, Banjara Hills / Hi-Tech City", pincode: "500034", address: "Road No. 1, Banjara Hills, Hyderabad", phone: "040-61656565", cashless: true },
           { prefix: "50", city: "Sangareddy / Medak", name: "Medicover Hospitals, Sangareddy / Chandanagar", pincode: "502001", address: "NH-65, Near Sangareddy Cross Road, Telangana", phone: "040-68334455", cashless: true },
-          // Karnataka / Bengaluru (56xxxx)
           { prefix: "56", city: "Bengaluru", name: "Manipal Hospital, Old Airport Road", pincode: "560017", address: "98, HAL Old Airport Rd, Bengaluru", phone: "080-25024444", cashless: true },
           { prefix: "56", city: "Bengaluru", name: "Apollo Hospitals, Bannerghatta Road", pincode: "560076", address: "154/11, Opp. IIM-B, Bannerghatta Rd, Bengaluru", phone: "080-26304050", cashless: true },
           { prefix: "56", city: "Bengaluru", name: "Fortis Hospital, Cunningham / Bannerghatta", pincode: "560052", address: "14, Cunningham Rd, Bengaluru", phone: "080-41994444", cashless: true },
           { prefix: "56", city: "Bengaluru", name: "Narayana Health City, Bommasandra", pincode: "560099", address: "258/A, Hosur Rd, Bommasandra, Bengaluru", phone: "080-71222222", cashless: true },
-          // Maharashtra / Mumbai & Pune (40xxxx, 41xxxx)
           { prefix: "40", city: "Mumbai", name: "Kokilaben Dhirubhai Ambani Hospital", pincode: "400053", address: "Rao Saheb Achutrao Patwardhan Marg, Andheri W, Mumbai", phone: "022-42696969", cashless: true },
           { prefix: "40", city: "Mumbai", name: "Lilavati Hospital & Research Centre", pincode: "400050", address: "A-791, Bandra Reclamation, Bandra West, Mumbai", phone: "022-26568000", cashless: true },
           { prefix: "40", city: "Mumbai", name: "Nanavati Max Super Speciality Hospital", pincode: "400056", address: "S.V. Road, Vile Parle West, Mumbai", phone: "022-26267500", cashless: true },
           { prefix: "41", city: "Pune", name: "Ruby Hall Clinic, Sassoon Road", pincode: "411001", address: "40, Sassoon Rd, Sangamvadi, Pune", phone: "020-66455100", cashless: true },
           { prefix: "41", city: "Pune", name: "Sahyadri Super Speciality Hospital, Deccan", pincode: "411004", address: "Plot No. 30-C, Karve Rd, Deccan Gymkhana, Pune", phone: "020-67213000", cashless: true },
-          // Delhi NCR (11xxxx, 12xxxx, 20xxxx)
           { prefix: "11", city: "New Delhi", name: "Indraprastha Apollo Hospitals", pincode: "110076", address: "Sarita Vihar, Delhi Mathura Road, New Delhi", phone: "011-71791090", cashless: true },
           { prefix: "11", city: "New Delhi", name: "Max Super Speciality Hospital, Saket", pincode: "110017", address: "1, 2, Press Enclave Marg, Saket, New Delhi", phone: "011-26515050", cashless: true },
           { prefix: "12", city: "Gurugram", name: "Medanta - The Medicity", pincode: "122001", address: "CH Baktawar Singh Rd, Sector 38, Gurugram", phone: "0124-4141414", cashless: true },
           { prefix: "20", city: "Noida", name: "Fortis Hospital, Sector 62 Noida", pincode: "201301", address: "B-22, Sector 62, Noida, UP", phone: "0120-2400222", cashless: true },
-          // Tamil Nadu / Chennai (60xxxx)
           { prefix: "60", city: "Chennai", name: "Apollo Hospitals, Greams Road", pincode: "600006", address: "21, Greams Lane, Off Greams Rd, Chennai", phone: "044-28293333", cashless: true },
           { prefix: "60", city: "Chennai", name: "MIOT International Hospital", pincode: "600089", address: "4/112, Mount Poonamallee Rd, Manapakkam, Chennai", phone: "044-42002288", cashless: true },
-          // West Bengal / Kolkata (70xxxx)
           { prefix: "70", city: "Kolkata", name: "Apollo Multispeciality Hospitals", pincode: "700054", address: "58, Canal Circular Rd, Kadapara, Kolkata", phone: "033-23203040", cashless: true },
           { prefix: "70", city: "Kolkata", name: "AMRI Hospitals, Salt Lake", pincode: "700098", address: "JC-16 & 17, Sector III, Salt Lake, Kolkata", phone: "033-66063800", cashless: true },
-          // Andhra Pradesh (51xxxx, 52xxxx, 53xxxx)
           { prefix: "52", city: "Vijayawada / AP", name: "Manipal Hospital, Tadepalle", pincode: "522501", address: "NH-5, Tadepalle, Vijayawada", phone: "0866-2469700", cashless: true },
           { prefix: "53", city: "Visakhapatnam / AP", name: "Apollo Hospitals, Health City Arilova", pincode: "530040", address: "Health City, Chinagadili, Visakhapatnam", phone: "0891-2727272", cashless: true }
         ];
@@ -3067,7 +3198,6 @@
               ${p.helpline ? `<a href="tel:${esc(p.helpline)}" class="btn btn-danger-soft btn-sm">📞 Helpline: ${esc(p.helpline)}</a>` : ""}
             </div>
 
-            <!-- Milestone 2 Sub-Navigation inside Policy Detail -->
             <div class="detail-subtabs" role="tablist">
               <button type="button" class="detail-subtab-btn ${initialSubTab === "overview" ? "active" : ""}" data-subtab="overview">📋 Coverage &amp; Features</button>
               <button type="button" class="detail-subtab-btn ${initialSubTab === "hospitals" ? "active" : ""}" data-subtab="hospitals">🏥 Network Hospitals</button>
@@ -3075,7 +3205,6 @@
               <button type="button" class="detail-subtab-btn ${initialSubTab === "reimbursement" ? "active" : ""}" data-subtab="reimbursement">🧾 Reimbursement Process</button>
             </div>
 
-            <!-- SUBTAB 1: OVERVIEW, FEATURES, COVERED & NOT COVERED -->
             <div data-subpanel="overview" class="${initialSubTab === "overview" ? "" : "hidden"}" style="display:flex; flex-direction:column; gap:14px;">
               <div class="kv-grid">
                 <div><div class="kv-k">Policy Number</div><div class="kv-v mono">${esc(maskNo(p.policyNumber))}</div></div>
@@ -3131,7 +3260,6 @@
               </div>
             </div>
 
-            <!-- SUBTAB 2: NETWORK HOSPITALS BY PINCODE -->
             <div data-subpanel="hospitals" class="${initialSubTab === "hospitals" ? "" : "hidden"}" style="display:flex; flex-direction:column; gap:12px;">
               <div class="card" style="background:var(--surface-alt);">
                 <div style="font-weight:800; font-size:14px; margin-bottom:4px;">Find Cashless Network Hospitals by Pincode</div>
@@ -3146,7 +3274,6 @@
               </div>
             </div>
 
-            <!-- SUBTAB 3: CASHLESS CLAIM COMPLETE GUIDE & DOCUMENTS -->
             <div data-subpanel="cashless" class="${initialSubTab === "cashless" ? "" : "hidden"}" style="display:flex; flex-direction:column; gap:12px;">
               <div class="card" style="background:#eef2ff; border-color:#c7d2fe;">
                 <div style="font-weight:800; font-size:14px; color:var(--primary);">💳 Cashless Claim Desk for ${esc(p.insurer)}</div>
@@ -3182,7 +3309,6 @@
               </div>
             </div>
 
-            <!-- SUBTAB 4: REIMBURSEMENT CLAIM PROCESS -->
             <div data-subpanel="reimbursement" class="${initialSubTab === "reimbursement" ? "" : "hidden"}" style="display:flex; flex-direction:column; gap:12px;">
               <div class="banner banner-info">
                 Use <strong>Reimbursement</strong> when treated at a <strong>non-network hospital</strong> or if cashless pre-authorization could not be completed.
@@ -3214,7 +3340,6 @@
             </div>
           `;
 
-          // Wire detail sub-tabs
           $("detail-body").querySelectorAll(".detail-subtab-btn").forEach((btn) => {
             btn.addEventListener("click", () => {
               const target = btn.dataset.subtab;
@@ -3225,7 +3350,6 @@
             });
           });
 
-          // Wire pincode hospital search
           const pinInput = $("detail-hosp-pin");
           const findBtn = $("btn-find-hospitals");
           const hospResults = $("detail-hosp-results");
@@ -3240,7 +3364,6 @@
             }
           }
 
-          // Milestone 2: Any signed-in member can Edit; ONLY Admin can Delete
           $("detail-footer").innerHTML = `
             ${p.hasPdf ? `<button type="button" id="btn-detail-pdf" class="btn btn-success-soft btn-sm">Open PDF (${esc(formatBytes(p.pdfSize))})</button>` : ""}
             <a href="${buildGmailLink(p)}" target="_blank" rel="noopener" class="btn btn-indigo-soft btn-sm">Send Gmail Reminder</a>
@@ -3333,10 +3456,8 @@
         function normalizeExtractedDate(raw) {
           if (!raw) return "";
           const s = String(raw).trim();
-          // YYYY-MM-DD
           const iso = s.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
           if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
-          // DD-MMM-YYYY or DD Month YYYY
           const months = { jan:"01", feb:"02", mar:"03", apr:"04", may:"05", jun:"06", jul:"07", aug:"08", sep:"09", sept:"09", oct:"10", nov:"11", dec:"12" };
           const dmyText = s.match(/(\d{1,2})[\s\-\/]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s,\-\/]+(\d{2,4})/i);
           if (dmyText) {
@@ -3344,7 +3465,6 @@
             if (y.length === 2) y = "20" + y;
             return `${y}-${months[dmyText[2].toLowerCase().slice(0, 3)] || "01"}-${dmyText[1].padStart(2, "0")}`;
           }
-          // DD/MM/YYYY or DD-MM-YYYY
           const m = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
           if (m) {
             let [, d, mo, y] = m;
@@ -3371,7 +3491,6 @@
           const clean = String(fullText || "").replace(/\s+/g, " ").trim();
           const out = {};
 
-          // 1. Insurer Name (known Indian insurers first, then generic label)
           const knownInsurers = [
             "HDFC ERGO", "HDFC Life", "Star Health", "Care Health", "Religare Health",
             "Niva Bupa", "Max Bupa", "ICICI Lombard", "ICICI Prudential", "Bajaj Allianz",
@@ -3389,30 +3508,24 @@
             if (insMatch) out.insurer = insMatch[1].trim();
           }
 
-          // 2. Category detection
           if (/\b(?:LIC|Life Insurance Corporation|Endowment|Jeevan)\b/i.test(clean)) out.category = "LIC";
           else if (/\b(?:Group Health|Corporate|Employee Benefit|Employer)\b/i.test(clean)) out.category = "Corporate Insurance";
           else if (/\b(?:Two[\s\-]?Wheeler|Motor|Vehicle|Private Car|Registration No|Chassis No)\b/i.test(clean)) out.category = "Bike/Vehicle";
           else if (/\b(?:Term Plan|Term Life|iProtect|Death Benefit|Life Assured)\b/i.test(clean)) out.category = "Term Life";
           else if (/\b(?:Health|Mediclaim|Hospitalization|Floater|Optima|TPA|Cashless)\b/i.test(clean)) out.category = "Health";
 
-          // 3. Policy Holder Name
           const holderMatch = clean.match(/(?:Policy\s*Holder(?:'s)?\s*Name|Name\s*of\s*(?:the\s*)?(?:Insured|Proposer|Policy\s*Holder)|Proposer\s*Name|Insured\s*Name)\s*[:\-]?\s*(?:Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Shri)?\s*([A-Z][A-Za-z.\s]{2,42}?)(?=\s+(?:Address|DOB|Date|Age|Gender|Policy|Mobile|Phone|Email|Relation|Sum|Plan|Product|Customer|Member|$))/i);
           if (holderMatch) out.holderName = holderMatch[1].trim();
 
-          // 4. Policy Number
           const polMatch = clean.match(/(?:Policy|Certificate|Master\s*Policy)\s*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-\/]{4,28})/i);
           if (polMatch) out.policyNumber = polMatch[1].trim();
 
-          // 5. Sum Insured / Sum Assured (supports Lakhs / Crores / commas)
           const sumMatch = clean.match(/(?:Base\s*)?(?:Sum\s*Insured|Sum\s*Assured|Coverage\s*Amount|Total\s*Cover|IDV)\s*[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d+)?(?:\s*(?:Lakh|Lakhs|Lac|Lacs|Crore|Crores|Cr))?)/i);
           if (sumMatch) out.sumAssured = parseIndianAmount(sumMatch[1]);
 
-          // 6. Premium
           const premMatch = clean.match(/(?:Total\s*Premium\s*Payable|Total\s*Premium|Gross\s*Premium|Net\s*Premium|Annual\s*Premium|Premium\s*Paid|Total\s*Amount\s*Paid)\s*[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d+)?)/i);
           if (premMatch) out.premium = parseIndianAmount(premMatch[1]);
 
-          // 7. Dates (Inception, Start, Expiry)
           const datePat = "(\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-]\\d{2,4}|\\d{1,2}[\\s\\-\\/]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\\s,\\-\\/]+\\d{2,4}|\\d{4}[\\/\\-]\\d{1,2}[\\/\\-]\\d{1,2})";
           const incMatch = clean.match(new RegExp(`(?:First\\s*Inception\\s*Date|Inception\\s*Date|Date\\s*of\\s*Commencement)\\s*[:\\-]?\\s*${datePat}`, "i"));
           if (incMatch) out.inceptionDate = normalizeExtractedDate(incMatch[1]);
@@ -3428,7 +3541,6 @@
             if (expMatch) out.expiryDate = normalizeExtractedDate(expMatch[1]);
           }
 
-          // 8. Nominee Details (Name, Relationship, Age, Share %)
           const nomName = clean.match(/(?:Nominee(?:'s)?\s*Name|Name\s*of\s*(?:the\s*)?Nominee)\s*[:\-]?\s*(?:Mr\.?|Mrs\.?|Ms\.?|Dr\.?)?\s*([A-Z][A-Za-z.\s]{2,40}?)(?=\s+(?:Relationship|Relation|Age|DOB|Share|%|Percentage|Appointee|Address|Contact|Mobile|$))/i);
           if (nomName) out.nomineeName = nomName[1].trim();
           const nomRel = clean.match(/(?:Nominee\s*Relation(?:ship)?|Relationship\s*with\s*(?:Proposer|Insured|Policy\s*Holder))\s*[:\-]?\s*(Spouse|Wife|Husband|Son|Daughter|Father|Mother|Brother|Sister|Parent|Self|Other|[A-Za-z]{3,18})/i);
@@ -3438,7 +3550,6 @@
           const nomShare = clean.match(/(?:Nominee\s*Share|Share\s*%?|Percentage\s*Share)\s*[:\-]?\s*(\d{1,3}\s*%?)/i);
           if (nomShare) out.nomineeShare = nomShare[1].includes("%") ? nomShare[1].trim() : `${nomShare[1].trim()}%`;
 
-          // 9. TPA, Contact Person, Helpline & Claims Email
           const knownTpas = [
             "Medi Assist", "MDIndia", "Paramount Health", "FHPL", "Family Health Plan",
             "Vidal Health", "Raksha TPA", "Heritage Health", "Good Health Plan",
@@ -3465,11 +3576,9 @@
           const email = clean.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
           if (email) out.emergencyEmail = email[0].trim();
 
-          // Pincode from address
           const pin = clean.match(/(?:Pin\s*Code|Pincode|PIN)\s*[:\-]?\s*(\d{6})/i);
           if (pin) out.pincode = pin[1];
 
-          // 10. Waiting Periods (Initial, Specific Illness, PED)
           const waitInit = clean.match(/(?:Initial\s*Waiting\s*Period|30[\-\s]?Day\s*Waiting\s*Period)\s*[:\-]?\s*(\d+\s*(?:days?|months?|years?))/i)
             || clean.match(/(\d+\s*days?)\s*(?:initial\s*waiting\s*period|waiting\s*period\s*from\s*inception)/i);
           if (waitInit) out.waitInitial = waitInit[1].trim();
@@ -3615,7 +3724,6 @@
 
         $("policy-form").addEventListener("submit", async (e) => {
           e.preventDefault();
-          // Milestone 2: Any signed-in member can add or edit policies (only delete is Admin-only)
           if (!state.session) return;
           const existingId = $("p-id").value;
           const prev = existingId ? state.policies.find((p) => p.id === existingId) : null;
@@ -3896,4 +4004,4 @@
     });
   </script>
 </body>
-</html
+</html>
