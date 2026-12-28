@@ -2272,23 +2272,21 @@
       "use strict";
 
       /* =========================================================
-         CONFIG — PASTE YOUR EXISTING FIREBASE & WEBHOOK VALUES
-         Copy apiKey, messagingSenderId, appId & DEFAULT_WEBHOOK_URL
-         from your previous GitHub index.html (or Firebase Console)
-         so Google Sign-In, Cloud PDF Sync & Sheet Sync stay linked.
+         CONFIG — CONNECTED TO YOUR FIREBASE & GOOGLE SHEET
          ========================================================= */
       const CONFIG = {
         ADMIN_EMAIL: "kurnamgnaneshwar@gmail.com",
-        DEFAULT_WEBHOOK_URL: "", // Paste your Google Apps Script /exec URL here
+        DEFAULT_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbzVAHIOEJFTE9tAdXIuN0VlR5OvSgINBoS6utN2AZlhFlUfZTq2wDGJbcTX-ZLvcy3GBQ/exec",
         FIREBASE: (typeof window.__firebase_config === "string"
           ? JSON.parse(window.__firebase_config)
           : {
-              apiKey: "",            // Paste apiKey from Firebase Console / old index.html
+              apiKey: "AIzaSyA6P4fkDjjcyB7GFahsAf-XJJhBAcTvbRw",
               authDomain: "insurancevault-42e49.firebaseapp.com",
               projectId: "insurancevault-42e49",
               storageBucket: "insurancevault-42e49.firebasestorage.app",
-              messagingSenderId: "", // Paste messagingSenderId
-              appId: ""              // Paste appId
+              messagingSenderId: "124028539576",
+              appId: "1:124028539576:web:cdee0c33fc5da201811a4d",
+              measurementId: "G-KZ1HPZDTDG"
             })
       };
 
