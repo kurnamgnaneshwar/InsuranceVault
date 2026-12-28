@@ -1809,6 +1809,7 @@
         const membersCol = () => collection(db, "vaults", "family", "members");
         const memberDoc = (email) => doc(db, "vaults", "family", "members", String(email).trim().toLowerCase());
         const settingsDoc = () => doc(db, "vaults", "family", "settings", "config");
+        const pdfChunkDoc = (policyId, idx) => doc(db, "vaults", "family", "pdfChunks", `${policyId}__${idx}`);
         const admin = ADMIN_EMAIL.trim().toLowerCase();
 
         function getAllowedEmails() {
@@ -1945,6 +1946,36 @@
           async saveSettings(settings) {
             if (!auth.currentUser) return;
             await setDoc(settingsDoc(), settings, { merge: true });
+          },
+          async savePdfChunks(policyId, chunks, meta = {}) {
+            if (!auth.currentUser) throw new Error("Sign in with Google to sync PDFs to cloud.");
+            for (let i = 0; i < chunks.length; i++) {
+              await setDoc(pdfChunkDoc(policyId, i), {
+                policyId,
+                index: i,
+                total: chunks.length,
+                data: chunks[i],
+                name: meta.name || "",
+                size: meta.size || 0,
+                updatedAt: Date.now()
+              });
+            }
+          },
+          async loadPdfChunks(policyId, totalChunks) {
+            if (!auth.currentUser || !totalChunks) return null;
+            const parts = [];
+            for (let i = 0; i < totalChunks; i++) {
+              const snap = await getDoc(pdfChunkDoc(policyId, i));
+              if (!snap.exists()) return null;
+              parts.push(snap.data()?.data || "");
+            }
+            return parts.join("");
+          },
+          async removePdfChunks(policyId, totalChunks = 0) {
+            if (!auth.currentUser || !totalChunks) return;
+            for (let i = 0; i < totalChunks; i++) {
+              try { await deleteDoc(pdfChunkDoc(policyId, i)); } catch {}
+            }
           }
         };
 
@@ -2197,21 +2228,15 @@
           pendingPdfFile: null
         };
 
-        if (!Array.isArray(state.members) || state.members.length === 0) {
-          state.members = JSON.parse(JSON.stringify(DEFAULT_MEMBERS));
-        }
-        if (!Array.isArray(state.policies) || state.policies.length === 0) {
-          state.policies = JSON.parse(JSON.stringify(DEFAULT_POLICIES));
-        }
-        if (!localStorage.getItem(KEYS.members)) safeWriteJSON(KEYS.members, state.members);
-        if (!localStorage.getItem(KEYS.policies)) safeWriteJSON(KEYS.policies, state.policies);
-        if (!localStorage.getItem(KEYS.pin)) {
-          try { localStorage.setItem(KEYS.pin, state.vaultPin); } catch {}
+        function savePoliciesLocal() {
+          // Strip inline base64 PDFs before writing to localStorage (5 MB quota protection)
+          const light = state.policies.map(({ pdfDataB64, ...rest }) => rest);
+          safeWriteJSON(KEYS.policies, light);
         }
 
         function persistAll() {
           safeWriteJSON(KEYS.members, state.members);
-          safeWriteJSON(KEYS.policies, state.policies);
+          savePoliciesLocal();
           try { localStorage.setItem(KEYS.pin, state.vaultPin); } catch {}
           syncWindowNameBackup();
         }
@@ -2231,8 +2256,17 @@
             client.subscribePolicies(
               (items) => {
                 if (!items.length) return;
+                // Pre-cache any cloud-synced inline PDFs into local IndexedDB for instant/offline mobile access
+                items.forEach((p) => {
+                  if (p.pdfDataB64 && !pdfMemoryCache.has(p.id)) {
+                    try {
+                      const buf = base64ToArrayBuffer(p.pdfDataB64);
+                      savePdf(p.id, buf, p.pdfName || "policy.pdf");
+                    } catch {}
+                  }
+                });
                 state.policies = items;
-                safeWriteJSON(KEYS.policies, state.policies);
+                savePoliciesLocal();
                 if (state.session) renderAll();
               },
               (err) => console.warn("Policy sync error:", err)
@@ -2286,112 +2320,171 @@
         function bindCloudAuthLifecycle(client) {
           if (!client || cloudAuthBound) return;
           cloudAuthBound = true;
-          cloudSync = client;
 
-          // Complete redirect sign-in if the user was redirected back from Google
           if (client.checkRedirectResult) {
             client.checkRedirectResult()
-              .then((redirectUser) => {
-                if (!redirectUser) return;
-                saveSession(redirectUser);
-                attachCloudListeners(client);
-                enterApp();
-                toast(`Welcome back, ${state.session.name}!`, "success");
+              .then((user) => {
+                if (user) {
+                  saveSession(user);
+                  attachCloudListeners(client);
+                  enterApp();
+                  toast(`Welcome back, ${state.session.name}!`, "success");
+                }
               })
               .catch((err) => {
                 showBanner($("google-login-error"), formatFirebaseAuthError(err), "err");
               });
           }
 
-          // Keep Firestore subscriptions cleanly bound to Firebase Auth state
-          client.onAuth(async (fbUser) => {
-            if (!fbUser) {
-              detachCloudListeners();
-              return;
-            }
-            try {
-              await client.verifyAllowedUser(fbUser);
-              attachCloudListeners(client);
-              if (!state.session) {
-                saveSession(fbUser);
-                enterApp();
+          if (client.onAuth) {
+            client.onAuth(async (user) => {
+              if (!user) {
+                detachCloudListeners();
+                return;
               }
-            } catch (err) {
-              detachCloudListeners();
-              showBanner($("google-login-error"), formatFirebaseAuthError(err), "err");
-            }
-          });
-        }
-
-        function attachCloudSync() {
-          if (window.__ivCloudClient) {
-            bindCloudAuthLifecycle(window.__ivCloudClient);
-            return;
+              try {
+                await client.verifyAllowedUser(user);
+                if (!state.session) {
+                  saveSession(user);
+                  enterApp();
+                }
+                attachCloudListeners(client);
+              } catch (err) {
+                detachCloudListeners();
+                showBanner($("google-login-error"), formatFirebaseAuthError(err), "err");
+              }
+            });
           }
-          if (!window.__ivCloudReady) return;
-          window.__ivCloudReady.then((client) => {
-            if (client) bindCloudAuthLifecycle(client);
-          });
         }
-        attachCloudSync();
 
         function getDB() {
           if (dbPromise) return dbPromise;
           dbPromise = new Promise((resolve, reject) => {
-            try {
-              const req = indexedDB.open(IDB_NAME, 1);
-              req.onupgradeneeded = (e) => {
-                const db = e.target.result;
-                if (!db.objectStoreNames.contains(IDB_STORE)) {
-                  db.createObjectStore(IDB_STORE, { keyPath: "policyId" });
-                }
-              };
-              req.onsuccess = (e) => resolve(e.target.result);
-              req.onerror = (e) => reject(e.target.error || new Error("IndexedDB failed"));
-            } catch (err) {
-              reject(err);
-            }
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(IDB_STORE)) {
+                db.createObjectStore(IDB_STORE, { keyPath: "policyId" });
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
           });
           return dbPromise;
         }
 
-        async function savePdf(policyId, fileOrBlob, fileName) {
-          const pdfBlob = new Blob([fileOrBlob], { type: "application/pdf" });
-          const rec = { policyId, blob: pdfBlob, name: fileName, size: pdfBlob.size, savedAt: Date.now() };
-          pdfMemoryCache.set(policyId, rec);
+        const INLINE_PDF_MAX_BYTES = 620 * 1024; // ~620 KB binary fits safely inside a single Firestore policy doc
+        const PDF_CHUNK_B64_LEN = 500 * 1024;    // ~500 KB base64 per Firestore chunk doc
+
+        function arrayBufferToBase64(buffer) {
+          const bytes = new Uint8Array(buffer);
+          const step = 0x8000;
+          let binary = "";
+          for (let i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+          }
+          return btoa(binary);
+        }
+
+        function base64ToArrayBuffer(b64) {
+          const binary = atob(b64);
+          const len = binary.length;
+          const bytes = new Uint8Array(len);
+          for (let i = 0; i < len; i++) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          return bytes.buffer;
+        }
+
+        async function savePdf(policyId, fileOrBlobOrBuf, fileName) {
+          const buffer = fileOrBlobOrBuf instanceof ArrayBuffer
+            ? fileOrBlobOrBuf
+            : await fileOrBlobOrBuf.arrayBuffer();
+          const pdfBlob = new Blob([buffer], { type: "application/pdf" });
+          const memRec = { policyId, blob: pdfBlob, buffer, name: fileName, size: buffer.byteLength, savedAt: Date.now() };
+          pdfMemoryCache.set(policyId, memRec);
           try {
             const db = await getDB();
             await new Promise((resolve, reject) => {
               const tx = db.transaction(IDB_STORE, "readwrite");
-              tx.objectStore(IDB_STORE).put(rec);
+              // Store ArrayBuffer instead of raw Blob for rock-solid Mobile Chrome IndexedDB compatibility
+              tx.objectStore(IDB_STORE).put({
+                policyId,
+                buffer,
+                name: fileName,
+                size: buffer.byteLength,
+                savedAt: memRec.savedAt
+              });
               tx.oncomplete = resolve;
               tx.onerror = () => reject(tx.error);
             });
           } catch {
-            toast("PDF cached in memory (IndexedDB restricted).", "warning");
+            toast("PDF cached in memory (device storage restricted).", "warning");
           }
+          return memRec;
         }
 
         async function loadPdf(policyId) {
+          // 1. Instant in-memory cache
           if (pdfMemoryCache.has(policyId)) return pdfMemoryCache.get(policyId);
+
+          // 2. Local IndexedDB cache (works offline)
           try {
             const db = await getDB();
-            return await new Promise((resolve) => {
+            const localRec = await new Promise((resolve) => {
               const tx = db.transaction(IDB_STORE, "readonly");
               const req = tx.objectStore(IDB_STORE).get(policyId);
-              req.onsuccess = () => {
-                const rec = req.result || null;
-                if (rec && rec.blob) {
-                  rec.blob = new Blob([rec.blob], { type: "application/pdf" });
-                  pdfMemoryCache.set(policyId, rec);
-                }
-                resolve(rec);
-              };
+              req.onsuccess = () => resolve(req.result || null);
               req.onerror = () => resolve(null);
             });
-          } catch {
-            return null;
+            if (localRec && (localRec.buffer || localRec.blob)) {
+              const blob = localRec.buffer
+                ? new Blob([localRec.buffer], { type: "application/pdf" })
+                : new Blob([localRec.blob], { type: "application/pdf" });
+              const hydrated = { ...localRec, blob, size: localRec.size || blob.size };
+              pdfMemoryCache.set(policyId, hydrated);
+              return hydrated;
+            }
+          } catch {}
+
+          // 3. Automatic Cloud PDF Sync fallback (Firestore inline or chunked) for mobile & other devices
+          const policy = state.policies.find((p) => p.id === policyId);
+          if (policy) {
+            try {
+              let b64 = policy.pdfDataB64 || "";
+              if (!b64 && Number(policy.pdfChunkCount) > 0) {
+                const client = cloudSync || window.__ivCloudClient || await waitForCloudReady(4000);
+                if (client && client.loadPdfChunks) {
+                  b64 = await client.loadPdfChunks(policyId, Number(policy.pdfChunkCount));
+                }
+              }
+              if (b64) {
+                const buf = base64ToArrayBuffer(b64);
+                return await savePdf(policyId, buf, policy.pdfName || "policy.pdf");
+              }
+            } catch (err) {
+              console.warn("Cloud PDF fetch failed:", err);
+            }
           }
+          return null;
+        }
+
+        async function uploadPdfToCloud(policyId, fileOrBlob) {
+          const buffer = await fileOrBlob.arrayBuffer();
+          const b64 = arrayBufferToBase64(buffer);
+          if (buffer.byteLength <= INLINE_PDF_MAX_BYTES) {
+            return { pdfDataB64: b64, pdfChunkCount: 0, cloudSynced: true };
+          }
+          const chunks = [];
+          for (let i = 0; i < b64.length; i += PDF_CHUNK_B64_LEN) {
+            chunks.push(b64.slice(i, i + PDF_CHUNK_B64_LEN));
+          }
+          const client = cloudSync || window.__ivCloudClient || await waitForCloudReady(4000);
+          if (client && client.savePdfChunks && client.auth?.currentUser) {
+            await client.savePdfChunks(policyId, chunks, { name: fileOrBlob.name, size: buffer.byteLength });
+            return { pdfDataB64: "", pdfChunkCount: chunks.length, cloudSynced: true };
+          }
+          return { pdfDataB64: "", pdfChunkCount: 0, cloudSynced: false };
         }
 
         async function removePdf(policyId) {
@@ -3631,6 +3724,9 @@
           await removePdf(id);
           if (cloudSync && cloudSync.removePolicy) {
             try { await cloudSync.removePolicy(id); } catch (e) { console.warn(e); }
+            if (target?.pdfChunkCount && cloudSync.removePdfChunks) {
+              try { await cloudSync.removePdfChunks(id, Number(target.pdfChunkCount)); } catch {}
+            }
           }
           if (target) {
             syncPolicyToGoogleSheet(target, "delete");
@@ -3950,12 +4046,29 @@
           let hasPdf = prev?.hasPdf || false;
           let pdfName = prev?.pdfName || "";
           let pdfSize = prev?.pdfSize || 0;
+          let pdfDataB64 = prev?.pdfDataB64 || "";
+          let pdfChunkCount = Number(prev?.pdfChunkCount) || 0;
+          let pdfCloudNote = "";
 
           if (state.pendingPdfFile) {
             await savePdf(id, state.pendingPdfFile, state.pendingPdfFile.name);
             hasPdf = true;
             pdfName = state.pendingPdfFile.name;
             pdfSize = state.pendingPdfFile.size;
+            try {
+              if (prev?.pdfChunkCount && cloudSync?.removePdfChunks) {
+                await cloudSync.removePdfChunks(id, Number(prev.pdfChunkCount));
+              }
+              const cloudPdf = await uploadPdfToCloud(id, state.pendingPdfFile);
+              pdfDataB64 = cloudPdf.pdfDataB64;
+              pdfChunkCount = cloudPdf.pdfChunkCount;
+              pdfCloudNote = cloudPdf.cloudSynced ? " & PDF synced to cloud" : " (PDF saved locally)";
+            } catch (err) {
+              console.warn("Cloud PDF upload failed:", err);
+              pdfDataB64 = "";
+              pdfChunkCount = 0;
+              pdfCloudNote = " (PDF saved on this device)";
+            }
           }
 
           const policy = {
@@ -3991,7 +4104,9 @@
             exclusions: $("p-exclusions").value.split("\n").map((s) => s.trim()).filter(Boolean),
             hasPdf,
             pdfName,
-            pdfSize
+            pdfSize,
+            pdfDataB64,
+            pdfChunkCount
           };
 
           const idx = state.policies.findIndex((p) => p.id === id);
@@ -4006,7 +4121,7 @@
 
           $("modal-policy").classList.add("hidden");
           renderAll();
-          toast(existingId ? "Policy updated & synced!" : "Policy added & synced!", "success");
+          toast((existingId ? "Policy updated" : "Policy added") + (pdfCloudNote || " & synced!"), "success");
         });
 
         /* =========================================================
@@ -4014,26 +4129,78 @@
            ========================================================= */
         let activePdfRec = null;
         async function openPdfViewer(policyId) {
+          const policy = state.policies.find((p) => p.id === policyId);
+          activePdfRec = null;
+          $("pdf-viewer-title").textContent = policy?.pdfName || "Policy Document.pdf";
+          $("pdf-viewer-sub").textContent = policy?.pdfSize ? formatBytes(policy.pdfSize) : "Loading...";
+          const container = $("pdf-canvas-container");
+          container.innerHTML = `<div style="color:#cbd5e1; padding:34px; font-weight:600;">Fetching PDF from cloud &amp; device cache...</div>`;
+          $("pdfViewerModal").classList.remove("hidden");
+
           const rec = await loadPdf(policyId);
           if (!rec || !rec.blob) {
-            toast("PDF not found on this device. Please re-upload it.", "warning");
+            $("pdf-viewer-sub").textContent = "Not synced to cloud yet";
+            container.innerHTML = `
+              <div style="max-width:440px; margin:28px auto; background:#1e293b; border:1px solid #334155; border-radius:16px; padding:22px; color:#f8fafc; text-align:center;">
+                <div style="font-size:32px; margin-bottom:8px;">☁️📄</div>
+                <div style="font-size:15.5px; font-weight:800; margin-bottom:6px;">Sync This Older PDF to Cloud</div>
+                <div style="font-size:13px; color:#cbd5e1; margin-bottom:16px;">
+                  This PDF was uploaded before Cloud PDF Sync was enabled, so it only lived on the original device. Upload it once here and it will open automatically on all phones &amp; browsers.
+                </div>
+                <label class="btn btn-primary" style="cursor:pointer;">
+                  Upload &amp; Sync PDF Now
+                  <input id="quick-sync-pdf-input" type="file" accept="application/pdf,.pdf" class="hidden" />
+                </label>
+              </div>
+            `;
+            const quickInput = $("quick-sync-pdf-input");
+            if (quickInput && policy) {
+              quickInput.addEventListener("change", async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (file.size > MAX_PDF_BYTES) {
+                  toast("PDF exceeds 5 MB limit.", "error");
+                  return;
+                }
+                container.innerHTML = `<div style="color:#cbd5e1; padding:34px; font-weight:600;">Uploading &amp; syncing PDF to cloud...</div>`;
+                await savePdf(policyId, file, file.name);
+                try {
+                  const cloudPdf = await uploadPdfToCloud(policyId, file);
+                  policy.hasPdf = true;
+                  policy.pdfName = file.name;
+                  policy.pdfSize = file.size;
+                  policy.pdfDataB64 = cloudPdf.pdfDataB64;
+                  policy.pdfChunkCount = cloudPdf.pdfChunkCount;
+                  persistAll();
+                  if (cloudSync && cloudSync.savePolicy) {
+                    await cloudSync.savePolicy(policy);
+                  }
+                  renderAll();
+                  toast("PDF synced to cloud for all devices!", "success");
+                } catch (err) {
+                  console.warn("Quick cloud PDF sync failed:", err);
+                  toast("Saved on this device (cloud sync needs Google Sign-In).", "warning");
+                }
+                openPdfViewer(policyId);
+              });
+            }
             return;
           }
+
           activePdfRec = rec;
           $("pdf-viewer-title").textContent = rec.name || "Policy Document.pdf";
           $("pdf-viewer-sub").textContent = formatBytes(rec.size);
-          const container = $("pdf-canvas-container");
           container.innerHTML = `<div style="color:#cbd5e1; padding:30px;">Rendering PDF pages...</div>`;
-          $("pdfViewerModal").classList.remove("hidden");
 
           try {
             const pdfjs = await ensurePdfJs();
-            const buf = await rec.blob.arrayBuffer();
+            const buf = rec.buffer || await rec.blob.arrayBuffer();
             const pdf = await pdfjs.getDocument({ data: buf }).promise;
             container.innerHTML = "";
+            const renderScale = Math.min(1.5, Math.max(1.1, (window.innerWidth - 40) / 560));
             for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
               const page = await pdf.getPage(pageNum);
-              const viewport = page.getViewport({ scale: 1.4 });
+              const viewport = page.getViewport({ scale: renderScale });
               const canvas = document.createElement("canvas");
               canvas.className = "pdf-page-canvas";
               canvas.width = viewport.width;
@@ -4213,6 +4380,14 @@
         /* =========================================================
            BOOTSTRAP INITIAL SESSION
            ========================================================= */
+        if (window.__ivCloudReady) {
+          window.__ivCloudReady.then((client) => {
+            if (client) {
+              cloudSync = client;
+              bindCloudAuthLifecycle(client);
+            }
+          });
+        }
         if (state.session) {
           enterApp();
         }
