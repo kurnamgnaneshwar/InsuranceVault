@@ -1653,19 +1653,23 @@
             <button type="button" id="pdf-zoom-out" class="btn btn-soft btn-xs">−</button>
             <button type="button" id="pdf-zoom-in" class="btn btn-soft btn-xs">+</button>
           </div>
+          <button type="button" id="pdf-refetch-btn" class="btn btn-soft btn-xs">🔄 Re-fetch</button>
           <button type="button" id="pdf-download-btn" class="btn btn-primary btn-xs">⬇️ Download PDF</button>
         </div>
 
         <div id="pdf-loading-msg" class="notice notice-info" style="width:100%; text-align:center;">Fetching PDF from Cloud / Device cache...</div>
 
-        <!-- Shown if legacy PDF is not yet synced to cloud -->
+        <!-- Shown if legacy PDF is missing or fails integrity checks -->
         <div id="pdf-missing-box" class="notice notice-warn hidden" style="width:100%; text-align:center; padding:22px;">
-          <div style="font-size:15px; font-weight:900; margin-bottom:6px;">☁️ This PDF needs a 1-time Cloud Sync</div>
+          <div id="pdf-missing-heading" style="font-size:15px; font-weight:900; margin-bottom:6px;">☁️ This PDF needs a 1-time Cloud Sync</div>
           <div id="pdf-missing-detail" style="font-size:12.5px; margin-bottom:14px;">Re-upload it once below and it will sync securely across every family phone forever.</div>
-          <label id="lbl-resync-pdf" class="btn btn-primary btn-sm" style="cursor:pointer;">
-            Upload &amp; Sync PDF Now
-            <input id="input-resync-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
-          </label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+            <button type="button" id="btn-retry-pdf-cloud" class="btn btn-soft btn-sm">🔄 Retry from Cloud</button>
+            <label id="lbl-resync-pdf" class="btn btn-primary btn-sm" style="cursor:pointer;">
+              <span id="lbl-resync-pdf-text">Upload &amp; Sync PDF Now</span>
+              <input id="input-resync-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
+            </label>
+          </div>
         </div>
 
         <canvas id="pdf-canvas" class="hidden" style="max-width:100%; border-radius:10px; box-shadow:var(--shadow-md); background:#fff;"></canvas>
@@ -1790,6 +1794,7 @@
         memberFilter: "",
         pdfMemoryCache: new Map(), // policyId -> ArrayBuffer
         pendingPdfFile: null,
+        pendingPdfBuffer: null,
         pendingPdfClear: false,
         policyFormDirty: false,
         policyFormSnapshot: "",
@@ -2025,8 +2030,8 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
-        // Keep object URL alive longer so Mobile Chrome finishes saving larger PDFs
-        setTimeout(() => URL.revokeObjectURL(url), 15000);
+        // Keep object URL alive for 60s so slow mobile download managers never truncate PDFs
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
 
       function showAuthAlert(msg, type) {
@@ -2122,7 +2127,11 @@
 
       async function getPdfLocal(policyId) {
         if (!policyId) return null;
-        if (state.pdfMemoryCache.has(policyId)) return state.pdfMemoryCache.get(policyId).slice(0);
+        if (state.pdfMemoryCache.has(policyId)) {
+          const cached = state.pdfMemoryCache.get(policyId);
+          if (cached && cached.byteLength > 0) return cached.slice(0);
+          state.pdfMemoryCache.delete(policyId);
+        }
         try {
           const db = await getDB();
           const val = await new Promise((resolve, reject) => {
@@ -2133,7 +2142,7 @@
           });
           if (!val) return null;
           let buf = null;
-          if (val instanceof ArrayBuffer) buf = val;
+          if (val instanceof ArrayBuffer) buf = val.slice(0);
           else if (val instanceof Blob) buf = await val.arrayBuffer();
           else if (typeof val === "string") buf = base64ToArrayBuffer(val);
           else if (ArrayBuffer.isView(val)) buf = val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
@@ -2161,29 +2170,135 @@
         } catch (_) {}
       }
 
-      function arrayBufferToBase64(buffer) {
+      function computeChecksumHex(buffer) {
         const bytes = new Uint8Array(buffer);
-        const step = 0x8000;
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += step) {
-          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+        let h = 2166136261;
+        for (let i = 0; i < bytes.length; i++) {
+          h ^= bytes[i];
+          h = Math.imul(h, 16777619);
         }
-        return btoa(binary);
+        return (h >>> 0).toString(16).padStart(8, "0");
       }
 
-      function base64ToArrayBuffer(b64) {
-        let clean = String(b64 || "").trim();
+      function findAsciiSignature(bytes, sig, start, end) {
+        const sigLen = sig.length;
+        const limit = Math.min(end, bytes.length) - sigLen;
+        for (let i = Math.max(0, start); i <= limit; i++) {
+          let match = true;
+          for (let j = 0; j < sigLen; j++) {
+            if (bytes[i + j] !== sig.charCodeAt(j)) { match = false; break; }
+          }
+          if (match) return i;
+        }
+        return -1;
+      }
+
+      function inspectPdfBuffer(buffer, meta) {
+        if (!buffer || !(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) {
+          return { ok: false, hasEof: false, reason: "File is empty (0 bytes)." };
+        }
+        const bytes = new Uint8Array(buffer);
+        // Per PDF spec, %PDF- header must appear within the first 1024 bytes
+        const headerIdx = findAsciiSignature(bytes, "%PDF-", 0, Math.min(1024, bytes.length));
+        if (headerIdx < 0) {
+          return { ok: false, hasEof: false, reason: "Missing %PDF- header (file is corrupted or not a valid PDF)." };
+        }
+        // Check %%EOF trailer within last 4096 bytes to catch truncated/cut-off PDFs
+        const eofStart = Math.max(0, bytes.length - 4096);
+        const hasEof = findAsciiSignature(bytes, "%%EOF", eofStart, bytes.length) >= 0;
+        if (!hasEof) {
+          return {
+            ok: false,
+            hasEof: false,
+            reason: `PDF appears truncated (missing %%EOF marker; ${Math.max(1, Math.round(bytes.length / 1024))} KB received).`
+          };
+        }
+        const expectedSize = Number(meta && meta.pdfSize) || 0;
+        const expectedChecksum = String((meta && meta.pdfChecksum) || "").trim().toLowerCase();
+        if (expectedChecksum) {
+          const actualChecksum = computeChecksumHex(buffer);
+          if (actualChecksum !== expectedChecksum) {
+            return {
+              ok: false,
+              hasEof: true,
+              reason: `PDF checksum mismatch (got ${bytes.length} bytes vs ${expectedSize || "?"} bytes expected).`
+            };
+          }
+        } else if (expectedSize > 0 && bytes.length !== expectedSize) {
+          return {
+            ok: false,
+            hasEof: true,
+            sizeMismatchOnly: true,
+            reason: `Size mismatch (${bytes.length} bytes received vs ${expectedSize} bytes recorded).`
+          };
+        }
+        return { ok: true, headerIdx, hasEof: true, byteLength: bytes.length };
+      }
+
+      function sanitizeBase64(raw) {
+        let clean = String(raw || "").trim();
         const commaIdx = clean.indexOf(",");
         if (clean.startsWith("data:") && commaIdx >= 0) {
           clean = clean.slice(commaIdx + 1);
         }
-        clean = clean.replace(/\s+/g, "");
+        return clean.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/=]/g, "");
+      }
+
+      function arrayBufferToBase64(buffer) {
+        const bytes = new Uint8Array(buffer);
+        const step = 0x4000; // 16 KB slices stay safely under mobile WebKit/Chrome limits
+        const parts = [];
+        for (let i = 0; i < bytes.length; i += step) {
+          parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+        }
+        return btoa(parts.join(""));
+      }
+
+      function base64ToArrayBuffer(b64) {
+        let clean = sanitizeBase64(b64);
         if (!clean) return null;
+        const rem = clean.length % 4;
+        if (rem === 1) {
+          throw new Error("Base64 data is truncated (invalid length).");
+        }
+        if (rem > 0) clean += "=".repeat(4 - rem);
         const binary = atob(clean);
         const len = binary.length;
         const bytes = new Uint8Array(len);
         for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
         return bytes.buffer;
+      }
+
+      function decodeChunkListToBuffer(chunkStrings) {
+        const cleaned = chunkStrings.map(sanitizeBase64).filter(Boolean);
+        if (!cleaned.length) return null;
+        // Handle legacy per-chunk base64 encoding (mid-stream '=' padding)
+        const hasMidPadding = cleaned.slice(0, -1).some((s) => s.includes("="));
+        if (hasMidPadding) {
+          const byteParts = cleaned.map((s) => {
+            const b = base64ToArrayBuffer(s);
+            return b ? new Uint8Array(b) : new Uint8Array(0);
+          });
+          const totalLen = byteParts.reduce((acc, a) => acc + a.byteLength, 0);
+          const merged = new Uint8Array(totalLen);
+          let offset = 0;
+          byteParts.forEach((a) => { merged.set(a, offset); offset += a.byteLength; });
+          return merged.buffer;
+        }
+        return base64ToArrayBuffer(cleaned.join(""));
+      }
+
+      function parseChunkIndex(d, docId) {
+        const rawIdx = (d && d.index !== undefined && d.index !== null && d.index !== "")
+          ? d.index
+          : (d && d.chunkIndex !== undefined && d.chunkIndex !== null && d.chunkIndex !== ""
+            ? d.chunkIndex
+            : null);
+        if (rawIdx !== null && Number.isFinite(Number(rawIdx))) {
+          return Number(rawIdx);
+        }
+        const tailMatch = String(docId || "").match(/_(\d+)$/);
+        return tailMatch ? Number(tailMatch[1]) : 0;
       }
 
       /* ---------------------------------------------------------
@@ -2417,113 +2532,137 @@
             collection(cloud.db, "vaults", "family", "auditLog"),
             (snap) => {
               const entries = [];
-              snap.forEach((docSnap) => entries.push(Object.assign({ id: docSnap.id }, docSnap.data())));
+              snap.forEach((docSnap) => {
+                entries.push(Object.assign({ id: docSnap.id }, docSnap.data() || {}));
+              });
               entries.sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
               state.auditLog = entries.slice(0, MAX_AUDIT_ENTRIES);
               saveAuditLocal();
               renderAuditLog();
             },
-            (err) => console.warn("Audit log skipped (publish updated firestore.rules):", err.message)
+            (err) => console.warn("Audit log listener error:", err.message)
           ));
         }
       }
 
       async function handleGoogleSignIn() {
-        showAuthAlert("", "err");
-        const host = window.location.hostname || "";
-        if (!host) {
-          showAuthAlert(`Domain "" is blocked by Google Auth inside sandboxed Previews or local files. Open https://kurnamgnaneshwar.github.io/InsuranceVault/ for Google Sign-In, or use the offline email tabs below.`, "warn");
-          return;
-        }
         const btn = $("btn-google-signin");
-        const label = $("google-btn-text");
+        const txt = $("google-btn-text");
         if (btn) btn.disabled = true;
-        if (label) label.textContent = "Connecting to Google...";
+        if (txt) txt.textContent = "Connecting to Google...";
+        showAuthAlert("", "err");
         try {
+          if (!CONFIG.FIREBASE || !CONFIG.FIREBASE.apiKey) {
+            throw new Error("Google Sign-In needs Firebase keys in CONFIG.FIREBASE.");
+          }
           await ensureCloudSDK();
           const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = cloud.sdk.authMod;
           const provider = new GoogleAuthProvider();
           provider.setCustomParameters({ prompt: "select_account" });
           try {
-            const cred = await signInWithPopup(cloud.auth, provider);
-            await completeCloudSignIn(cred.user);
+            const res = await signInWithPopup(cloud.auth, provider);
+            if (res && res.user) await completeCloudSignIn(res.user);
           } catch (popErr) {
-            if (popErr.code === "auth/popup-blocked" || popErr.code === "auth/operation-not-supported-in-this-environment") {
-              showAuthAlert(formatFirebaseAuthError(popErr), "info");
+            if (popErr && popErr.code === "auth/popup-blocked") {
+              showAuthAlert("Popup blocked by browser — redirecting to Google Sign-In...", "info");
               await signInWithRedirect(cloud.auth, provider);
               return;
             }
-            if (popErr.code !== "auth/popup-closed-by-user" && popErr.code !== "auth/cancelled-popup-request") {
-              throw popErr;
-            }
+            throw popErr;
           }
         } catch (err) {
           showAuthAlert(formatFirebaseAuthError(err), "err");
         } finally {
           if (btn) btn.disabled = false;
-          if (label) label.textContent = "Sign in with Google (Cloud Sync)";
+          if (txt) txt.textContent = "Sign in with Google (Cloud Sync)";
         }
       }
 
-      async function savePolicyDocToCloud(policyObj) {
-        if (!cloud.user || !cloud.db || !cloud.sdk) return;
+      async function savePolicyDocToCloud(policy) {
+        if (!cloud.user || !cloud.db || !cloud.sdk || !policy || !policy.id) return;
         const { doc, setDoc } = cloud.sdk.fsMod;
-        await setDoc(doc(cloud.db, "vaults", "family", "policies", policyObj.id), cleanForFirestore(policyObj), { merge: true });
+        await setDoc(
+          doc(cloud.db, "vaults", "family", "policies", policy.id),
+          cleanForFirestore(policy),
+          { merge: true }
+        );
       }
 
       async function deletePolicyDocFromCloud(policyId) {
-        if (!cloud.user || !cloud.db || !cloud.sdk) return;
+        if (!cloud.user || !cloud.db || !cloud.sdk || !policyId) return;
         const { doc, deleteDoc } = cloud.sdk.fsMod;
         await deleteDoc(doc(cloud.db, "vaults", "family", "policies", policyId));
       }
 
-      async function deletePdfChunksFromCloud(policy) {
+      async function deletePdfChunksFromCloud(policy, startIndex) {
         if (!cloud.user || !cloud.db || !cloud.sdk || !policy) return;
         const count = Number(policy.pdfChunkCount) || 0;
-        if (count <= 0) return;
+        const from = Math.max(0, Number(startIndex) || 0);
+        if (count <= from) return;
         const { doc, deleteDoc } = cloud.sdk.fsMod;
-        for (let i = 0; i < count; i++) {
+        for (let i = from; i < count; i++) {
           try {
             await deleteDoc(doc(cloud.db, "vaults", "family", "pdfChunks", `${policy.id}_${i}`));
           } catch (_) {
-            // Editors cannot delete old chunks by design; safe to ignore
+            // Editors cannot delete old chunks by design; uploadId prevents mixing
           }
         }
       }
 
       async function syncPdfToCloud(policyId, arrayBuffer, pdfName) {
+        const check = inspectPdfBuffer(arrayBuffer, {});
+        if (!check.ok) {
+          throw new Error("Cannot sync damaged PDF: " + check.reason);
+        }
+        const uploadId = genId("up");
+        const pdfChecksum = computeChecksumHex(arrayBuffer);
+        const pdfSize = arrayBuffer.byteLength;
         const b64 = arrayBufferToBase64(arrayBuffer);
+
         if (b64.length <= INLINE_PDF_MAX_CHARS) {
           return {
             pdfStorage: "inline",
             pdfChunkCount: 0,
-            pdfInlineB64: b64
+            pdfInlineB64: b64,
+            pdfUploadId: uploadId,
+            pdfChecksum,
+            pdfSize
           };
         }
         if (!cloud.user || !cloud.db || !cloud.sdk) {
           return {
             pdfStorage: "local",
             pdfChunkCount: 0,
-            pdfInlineB64: null
+            pdfInlineB64: null,
+            pdfUploadId: uploadId,
+            pdfChecksum,
+            pdfSize
           };
         }
         const { doc, setDoc } = cloud.sdk.fsMod;
         const totalChunks = Math.ceil(b64.length / CHUNK_SIZE_CHARS);
+        const nowIso = new Date().toISOString();
         for (let i = 0; i < totalChunks; i++) {
           const slice = b64.slice(i * CHUNK_SIZE_CHARS, (i + 1) * CHUNK_SIZE_CHARS);
           await setDoc(doc(cloud.db, "vaults", "family", "pdfChunks", `${policyId}_${i}`), {
             policyId,
+            uploadId,
             index: i,
             totalChunks,
+            pdfSize,
+            checksum: pdfChecksum,
             pdfName: pdfName || "policy.pdf",
             data: slice,
-            updatedAt: new Date().toISOString()
+            updatedAt: nowIso
           });
         }
         return {
           pdfStorage: "chunks",
           pdfChunkCount: totalChunks,
-          pdfInlineB64: null
+          pdfInlineB64: null,
+          pdfUploadId: uploadId,
+          pdfChecksum,
+          pdfSize
         };
       }
 
@@ -2536,15 +2675,23 @@
           return obj.pdfInlineB64 || obj.pdfDataB64 || obj.pdfBase64 || obj.pdfData || "";
         };
 
+        const validateAndCache = async (buf, meta) => {
+          const check = inspectPdfBuffer(buf, meta);
+          if (check.ok || (check.sizeMismatchOnly && check.hasEof)) {
+            await savePdfLocal(policy.id, buf);
+            return buf;
+          }
+          state.lastPdfFetchError = check.reason;
+          return null;
+        };
+
         // 1. Fast check on in-memory policy object (supports legacy base64 field names)
         let inlineB64 = pickInlineB64(policy);
         if (inlineB64) {
           try {
             const buf = base64ToArrayBuffer(inlineB64);
-            if (buf && buf.byteLength > 0) {
-              await savePdfLocal(policy.id, buf);
-              return buf;
-            }
+            const verified = await validateAndCache(buf, policy);
+            if (verified) return verified;
           } catch (err) {
             state.lastPdfFetchError = "Stored PDF data could not be decoded: " + err.message;
           }
@@ -2562,10 +2709,8 @@
             inlineB64 = pickInlineB64(activeMeta);
             if (inlineB64) {
               const buf = base64ToArrayBuffer(inlineB64);
-              if (buf && buf.byteLength > 0) {
-                await savePdfLocal(policy.id, buf);
-                return buf;
-              }
+              const verified = await validateAndCache(buf, activeMeta);
+              if (verified) return verified;
             }
           }
         } catch (err) {
@@ -2573,8 +2718,9 @@
           console.warn("Fresh policy fetch warning:", err.message);
         }
 
-        // 3. Direct chunked read for large PDFs (up to 5 MB)
+        // 3. Direct chunked read for large PDFs (validates uploadId so old & new chunks never mix)
         const total = Number(activeMeta.pdfChunkCount || policy.pdfChunkCount || 0);
+        const expectedUploadId = String(activeMeta.pdfUploadId || "").trim();
         if (total > 0) {
           try {
             const parts = [];
@@ -2583,14 +2729,17 @@
               const snap = await getDoc(doc(cloud.db, "vaults", "family", "pdfChunks", `${policy.id}_${i}`));
               if (!snap.exists()) { complete = false; break; }
               const d = snap.data() || {};
+              if (expectedUploadId && d.uploadId && d.uploadId !== expectedUploadId) {
+                complete = false;
+                state.lastPdfFetchError = "Chunk version mismatch (incomplete PDF replacement detected).";
+                break;
+              }
               parts.push(String(d.data || d.chunk || d.b64 || ""));
             }
             if (complete) {
-              const buf = base64ToArrayBuffer(parts.join(""));
-              if (buf && buf.byteLength > 0) {
-                await savePdfLocal(policy.id, buf);
-                return buf;
-              }
+              const buf = decodeChunkListToBuffer(parts);
+              const verified = await validateAndCache(buf, activeMeta);
+              if (verified) return verified;
             }
           } catch (err) {
             state.lastPdfFetchError = err.message || "Could not read chunked PDF from Cloud.";
@@ -2598,7 +2747,7 @@
           }
         }
 
-        // 4. Fallback scan of pdfChunks (recovers legacy/unindexed chunk IDs)
+        // 4. Fallback scan of pdfChunks (groups by uploadId / newest index so chunks never shuffle)
         try {
           const allChunks = await getDocs(collection(cloud.db, "vaults", "family", "pdfChunks"));
           const matched = [];
@@ -2606,22 +2755,53 @@
           allChunks.forEach((docSnap) => {
             const d = docSnap.data() || {};
             if (d.policyId === policy.id || docSnap.id.startsWith(prefix)) {
-              const tailMatch = docSnap.id.match(/(\d+)$/);
-              const idx = Number.isFinite(Number(d.index))
-                ? Number(d.index)
-                : (Number.isFinite(Number(d.chunkIndex))
-                  ? Number(d.chunkIndex)
-                  : (tailMatch ? Number(tailMatch[1]) : 0));
-              matched.push({ idx, text: String(d.data || d.chunk || d.b64 || "") });
+              matched.push({
+                idx: parseChunkIndex(d, docSnap.id),
+                uploadId: String(d.uploadId || ""),
+                totalChunks: Number(d.totalChunks) || 0,
+                updatedAt: String(d.updatedAt || ""),
+                text: String(d.data || d.chunk || d.b64 || "")
+              });
             }
           });
           if (matched.length > 0) {
-            matched.sort((a, b) => a.idx - b.idx);
-            const buf = base64ToArrayBuffer(matched.map((x) => x.text).join(""));
-            if (buf && buf.byteLength > 0) {
-              await savePdfLocal(policy.id, buf);
-              return buf;
+            let group = matched;
+            if (expectedUploadId) {
+              const exact = matched.filter((x) => x.uploadId === expectedUploadId);
+              if (exact.length > 0) group = exact;
+            } else {
+              const withUid = matched.filter((x) => x.uploadId);
+              if (withUid.length > 0) {
+                const byUid = new Map();
+                withUid.forEach((x) => {
+                  if (!byUid.has(x.uploadId)) byUid.set(x.uploadId, []);
+                  byUid.get(x.uploadId).push(x);
+                });
+                const candidates = Array.from(byUid.values()).sort((a, b) => {
+                  const aOk = a[0].totalChunks > 0 && a.length >= a[0].totalChunks ? 1 : 0;
+                  const bOk = b[0].totalChunks > 0 && b.length >= b[0].totalChunks ? 1 : 0;
+                  if (aOk !== bOk) return bOk - aOk;
+                  return String(b[0].updatedAt).localeCompare(String(a[0].updatedAt));
+                });
+                group = candidates[0];
+              }
             }
+            // Deduplicate by index, keeping newest chunk if duplicate doc IDs exist
+            const byIdx = new Map();
+            group.forEach((item) => {
+              const prevItem = byIdx.get(item.idx);
+              if (!prevItem || String(item.updatedAt) >= String(prevItem.updatedAt)) {
+                byIdx.set(item.idx, item);
+              }
+            });
+            let ordered = Array.from(byIdx.values()).sort((a, b) => a.idx - b.idx);
+            const limit = (ordered[0] && ordered[0].totalChunks) || total;
+            if (limit > 0 && ordered.length > limit) {
+              ordered = ordered.slice(0, limit);
+            }
+            const buf = decodeChunkListToBuffer(ordered.map((x) => x.text));
+            const verified = await validateAndCache(buf, activeMeta);
+            if (verified) return verified;
           }
         } catch (err) {
           if (!state.lastPdfFetchError) {
@@ -3668,6 +3848,7 @@
         const form = $("form-policy");
         if (form) form.reset();
         state.pendingPdfFile = null;
+        state.pendingPdfBuffer = null;
         state.pendingPdfClear = false;
         state.policyFormDirty = false;
         $("pdf-extract-status").classList.add("hidden");
@@ -3725,36 +3906,63 @@
           toast("PDF is larger than 5 MB limit.", "warn");
           return;
         }
-        state.pendingPdfFile = file;
-        $("pdf-drop-title").textContent = `Selected: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
         const status = $("pdf-extract-status");
+        let buf = null;
+        try {
+          buf = await file.arrayBuffer();
+        } catch (err) {
+          toast("Could not read PDF file: " + (err.message || err), "err");
+          return;
+        }
+        const check = inspectPdfBuffer(buf, {});
+        if (!check.ok) {
+          state.pendingPdfFile = null;
+          state.pendingPdfBuffer = null;
+          $("pdf-drop-title").textContent = "Drop Policy PDF here or click to browse (max 5 MB)";
+          status.className = "notice notice-err";
+          status.textContent = "✕ This PDF cannot be uploaded: " + check.reason;
+          status.classList.remove("hidden");
+          toast("Invalid or damaged PDF selected.", "err");
+          return;
+        }
+
+        // Cache validated bytes ONCE so Mobile Chrome never re-reads a stale File URI on save
+        state.pendingPdfFile = file;
+        state.pendingPdfBuffer = buf.slice(0);
+        $("pdf-drop-title").textContent = `Selected: ${file.name} (${Math.max(1, Math.round(buf.byteLength / 1024))} KB)`;
         status.className = "notice notice-info";
         status.textContent = "Scanning up to 8 pages to auto-fill policy details...";
         status.classList.remove("hidden");
 
         try {
-          const buf = await file.arrayBuffer();
-          const data = await extractPolicyFromPdf(buf);
+          const data = await extractPolicyFromPdf(buf.slice(0));
+          const fieldMap = [
+            ["category", "pol-category"],
+            ["insurer", "pol-insurer"],
+            ["holderName", "pol-holder"],
+            ["policyNumber", "pol-number"],
+            ["startDate", "pol-start"],
+            ["expiryDate", "pol-expiry"],
+            ["inceptionDate", "pol-inception"],
+            ["sumAssured", "pol-sum"],
+            ["premium", "pol-premium"],
+            ["helpline", "pol-helpline"],
+            ["claimsEmail", "pol-claims-email"],
+            ["pincode", "pol-pincode"],
+            ["nomineeName", "pol-nominee"],
+            ["tpaName", "pol-tpa"]
+          ];
           let count = 0;
-          const setIfEmpty = (id, val) => {
-            if (val === undefined || val === null || val === "") return;
-            const el = $(id);
-            if (el && !el.value.trim()) { el.value = String(val); count++; }
-          };
-          if (data.category) { $("pol-category").value = data.category; count++; }
-          setIfEmpty("pol-insurer", data.insurer);
-          setIfEmpty("pol-holder", data.holderName);
-          setIfEmpty("pol-number", data.policyNumber);
-          setIfEmpty("pol-sum", data.sumAssured);
-          setIfEmpty("pol-premium", data.premium);
-          setIfEmpty("pol-start", data.startDate);
-          setIfEmpty("pol-expiry", data.expiryDate);
-          setIfEmpty("pol-inception", data.inceptionDate);
-          setIfEmpty("pol-helpline", data.helpline);
-          setIfEmpty("pol-claims-email", data.claimsEmail);
-          setIfEmpty("pol-pincode", data.pincode);
-          setIfEmpty("pol-nominee", data.nomineeName);
-          setIfEmpty("pol-tpa", data.tpaName);
+          const isEditing = Boolean($("pol-id").value.trim());
+          fieldMap.forEach(([key, inputId]) => {
+            const val = data[key];
+            const el = $(inputId);
+            if (!el || val === undefined || val === null || val === "") return;
+            if (!String(el.value || "").trim() || (!isEditing && key === "category")) {
+              el.value = String(val);
+              count++;
+            }
+          });
           checkDuplicatePolicyNumber();
 
           if (count > 0) {
@@ -3820,7 +4028,8 @@
             pdfSize: prev ? (prev.pdfSize || 0) : 0,
             pdfStorage: prev ? (prev.pdfStorage || "") : "",
             pdfChunkCount: prev ? (prev.pdfChunkCount || 0) : 0,
-            pdfInlineB64: prev ? (prev.pdfInlineB64 || prev.pdfDataB64 || prev.pdfBase64 || null) : null,
+            pdfUploadId: prev ? (prev.pdfUploadId || "") : "",
+            pdfChecksum: prev ? (prev.pdfChecksum || "") : "",
             deletedAt: null,
             deletedBy: null,
             purgeAfter: null,
@@ -3828,18 +4037,32 @@
             updatedAt: new Date().toISOString(),
             updatedBy: (state.session && state.session.email) || "local"
           });
+          // Only include inline base64 when present in memory (prevents text-only edits from wiping cloud PDF)
+          if (prev && (prev.pdfInlineB64 || prev.pdfDataB64 || prev.pdfBase64)) {
+            policyObj.pdfInlineB64 = prev.pdfInlineB64 || prev.pdfDataB64 || prev.pdfBase64;
+          }
 
+          let uploadedMeta = null;
+          let replacedPrevChunks = false;
           if (state.pendingPdfFile) {
-            const buf = await state.pendingPdfFile.arrayBuffer();
+            const buf = state.pendingPdfBuffer
+              ? state.pendingPdfBuffer.slice(0)
+              : await state.pendingPdfFile.arrayBuffer();
+            const check = inspectPdfBuffer(buf, {});
+            if (!check.ok) {
+              throw new Error("Selected PDF is invalid or damaged: " + check.reason);
+            }
+            uploadedMeta = await syncPdfToCloud(id, buf, state.pendingPdfFile.name);
             await savePdfLocal(id, buf);
-            if (prev && prev.pdfStorage === "chunks") await deletePdfChunksFromCloud(prev);
-            const meta = await syncPdfToCloud(id, buf, state.pendingPdfFile.name);
             policyObj.hasPdf = true;
             policyObj.pdfName = state.pendingPdfFile.name;
-            policyObj.pdfSize = state.pendingPdfFile.size;
-            policyObj.pdfStorage = meta.pdfStorage;
-            policyObj.pdfChunkCount = meta.pdfChunkCount;
-            policyObj.pdfInlineB64 = meta.pdfInlineB64;
+            policyObj.pdfSize = uploadedMeta.pdfSize;
+            policyObj.pdfStorage = uploadedMeta.pdfStorage;
+            policyObj.pdfChunkCount = uploadedMeta.pdfChunkCount;
+            policyObj.pdfUploadId = uploadedMeta.pdfUploadId;
+            policyObj.pdfChecksum = uploadedMeta.pdfChecksum;
+            policyObj.pdfInlineB64 = uploadedMeta.pdfInlineB64;
+            replacedPrevChunks = Boolean(prev && prev.pdfStorage === "chunks");
           }
 
           if (prev) {
@@ -3851,7 +4074,16 @@
           savePoliciesLocal();
 
           if (cloud.user) {
-            try { await savePolicyDocToCloud(policyObj); } catch (err) {
+            try {
+              await savePolicyDocToCloud(policyObj);
+              // Delete leftover old chunks ONLY after the new PDF & policy doc are safely saved
+              if (replacedPrevChunks) {
+                const keepFrom = uploadedMeta && uploadedMeta.pdfStorage === "chunks" ? uploadedMeta.pdfChunkCount : 0;
+                if ((Number(prev.pdfChunkCount) || 0) > keepFrom) {
+                  await deletePdfChunksFromCloud(prev, keepFrom);
+                }
+              }
+            } catch (err) {
               toast("Saved locally; Firestore write failed: " + err.message, "warn");
             }
           }
@@ -3865,6 +4097,7 @@
 
           state.policyFormDirty = false;
           state.pendingPdfFile = null;
+          state.pendingPdfBuffer = null;
           $("pol-unsaved-bar").classList.add("hidden");
           closeModal("modal-policy");
           renderAll();
@@ -3969,14 +4202,19 @@
           pdfSize: current.hasPdf ? current.pdfSize : (rev.snapshot.pdfSize || 0),
           pdfStorage: current.hasPdf ? (current.pdfStorage || "") : (rev.snapshot.pdfStorage || ""),
           pdfChunkCount: current.hasPdf ? (current.pdfChunkCount || 0) : 0,
-          pdfInlineB64: current.pdfInlineB64 || null,
+          pdfUploadId: current.hasPdf ? (current.pdfUploadId || "") : "",
+          pdfChecksum: current.hasPdf ? (current.pdfChecksum || "") : "",
           deletedAt: null,
           deletedBy: null,
           purgeAfter: null,
           updatedAt: new Date().toISOString(),
           updatedBy: (state.session && state.session.email) || "local"
         }));
-
+        if (current.pdfInlineB64) {
+          restored.pdfInlineB64 = current.pdfInlineB64;
+        } else {
+          delete restored.pdfInlineB64;
+        }
         await recordPolicyHistory(current, restored, "Before rollback");
         state.policies = state.policies.map((p) => p.id === policyId ? restored : p);
         savePoliciesLocal();
@@ -4123,86 +4361,125 @@
               body.innerHTML = `
                 <div class="empty-state-art" style="padding:26px;">
                   <div style="font-size:28px;">🕘</div>
-                  <div class="empty-state-title">No previous edits yet</div>
-                  <div class="empty-state-sub">Every future edit automatically saves a snapshot here (last 10 versions) so you can roll back in 1 tap!</div>
+                  <div class="empty-state-title">No previous versions yet</div>
+                  <div class="empty-state-sub">Whenever someone edits this policy, the previous version is saved here automatically (last 10 versions) for 1-click rollback.</div>
                 </div>
               `;
               return;
             }
             body.innerHTML = `
-              <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:8px;">Showing latest ${items.length} saved snapshot${items.length === 1 ? "" : "s"} (up to 10 kept per policy):</div>
               <div style="display:flex; flex-direction:column; gap:10px;">
-                ${items.map((rev, idx) => {
+                ${items.map((rev, i) => {
                   const when = rev.savedAt ? new Date(rev.savedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "Unknown time";
-                  const diffs = Array.isArray(rev.changedFields) && rev.changedFields.length
-                    ? rev.changedFields.map((f) => `<span class="diff-chip">${esc(f)}</span>`).join("")
+                  const chips = Array.isArray(rev.changedFields) && rev.changedFields.length
+                    ? rev.changedFields.map((lbl) => `<span class="diff-chip">${esc(lbl)}</span>`).join("")
                     : `<span class="diff-chip">Snapshot</span>`;
                   return `
                     <div class="history-item">
-                      <div style="min-width:200px;">
-                        <div style="font-weight:800; font-size:13px;">${esc(when)} <span style="font-weight:600; color:var(--text-muted);">• by ${esc(rev.savedBy || "local")}</span></div>
-                        <div style="font-size:11.8px; color:var(--text-muted); margin:3px 0 4px;">${esc(rev.reason || "Previous version")} — Policy No: <span class="mono">${esc((rev.snapshot && rev.snapshot.policyNumber) || "N/A")}</span></div>
-                        <div>${diffs}</div>
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-weight:800;">${esc(rev.reason || "Saved snapshot")} <span style="font-weight:600; color:var(--text-muted);">• ${esc(when)}</span></div>
+                        <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Saved by ${esc(rev.savedBy || "local")}</div>
+                        <div style="margin-top:5px;">${chips}</div>
                       </div>
                       ${canEdit()
-                        ? `<button type="button" class="btn btn-indigo-soft btn-xs" data-rollback-idx="${idx}">↩️ Restore Version</button>`
-                        : `<span class="badge badge-viewer">Read-Only</span>`}
+                        ? `<button type="button" class="btn btn-indigo-soft btn-xs" data-rollback-idx="${i}">↩️ Restore</button>`
+                        : ""}
                     </div>
                   `;
                 }).join("")}
               </div>
             `;
             body.querySelectorAll("[data-rollback-idx]").forEach((btn) => {
-              btn.addEventListener("click", () => handleDoubleConfirm(
-                btn,
-                "rb_" + p.id + "_" + btn.dataset.rollbackIdx,
-                "Tap again to Restore",
-                () => rollbackPolicyToVersion(p.id, items[Number(btn.dataset.rollbackIdx)])
-              ));
+              btn.addEventListener("click", () => {
+                const idx = Number(btn.dataset.rollbackIdx);
+                const rev = items[idx];
+                if (!rev) return;
+                handleDoubleConfirm(btn, "rb_" + p.id + "_" + idx, "Tap again to restore", () => {
+                  rollbackPolicyToVersion(p.id, rev);
+                });
+              });
             });
+          }).catch((err) => {
+            if (state.detailPolicyId !== p.id || state.detailTab !== "history") return;
+            body.innerHTML = `<div class="notice notice-err">Could not load edit history: ${esc(err.message || err)}</div>`;
           });
         }
 
         foot.innerHTML = `
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             ${p.hasPdf
-              ? `<button type="button" id="det-pdf" class="btn btn-indigo-soft btn-sm">📄 View PDF</button>`
-              : (canEdit() ? `<button type="button" id="det-pdf" class="btn btn-soft btn-sm">☁️ Upload PDF</button>` : "")}
+              ? `<button type="button" id="det-pdf-btn" class="btn btn-indigo-soft btn-sm">📄 View PDF</button>`
+              : (canEdit() ? `<button type="button" id="det-upload-pdf-btn" class="btn btn-soft btn-sm">☁️ Upload PDF</button>` : "")}
+            <button type="button" id="det-ics-btn" class="btn btn-soft btn-sm">📅 .ics Alert</button>
             <a class="btn btn-soft btn-sm" href="${esc(buildGmailDraftUrl(p))}" target="_blank" rel="noopener noreferrer">✉️ Remind</a>
-            <button type="button" id="det-ics" class="btn btn-soft btn-sm">📅 .ics</button>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            ${isAdmin() ? `<button type="button" id="det-delete" class="btn btn-danger-soft btn-sm">Move to Trash</button>` : ""}
-            ${canEdit() ? `<button type="button" id="det-edit" class="btn btn-primary btn-sm">Edit Policy</button>` : `<span class="badge badge-viewer">👁️ Read-Only</span>`}
+            ${canEdit() ? `<button type="button" id="det-edit-btn" class="btn btn-primary btn-sm">✏️ Edit</button>` : ""}
+            ${isAdmin() ? `<button type="button" id="det-trash-btn" class="btn btn-danger-soft btn-sm">🗑️ Move to Trash</button>` : ""}
+            <button type="button" id="det-close-btn" class="btn btn-soft btn-sm">Close</button>
           </div>
         `;
-        const pdfBtn = $("det-pdf");
+
+        const pdfBtn = $("det-pdf-btn");
         if (pdfBtn) pdfBtn.addEventListener("click", () => openPdfViewer(p));
-        $("det-ics").addEventListener("click", () => downloadICS([p]));
-        const editBtn = $("det-edit");
-        if (editBtn) editBtn.addEventListener("click", () => { closeModal("modal-detail"); openPolicyModal(p.id); });
-        const delBtn = $("det-delete");
-        if (delBtn) delBtn.addEventListener("click", () => handleDoubleConfirm(delBtn, "trash_" + p.id, "Tap again to Trash", () => movePolicyToTrash(p.id)));
+        const upPdfBtn = $("det-upload-pdf-btn");
+        if (upPdfBtn) upPdfBtn.addEventListener("click", () => openPdfViewer(p));
+        const icsBtn = $("det-ics-btn");
+        if (icsBtn) icsBtn.addEventListener("click", () => downloadICS([p]));
+        const editBtn = $("det-edit-btn");
+        if (editBtn) editBtn.addEventListener("click", () => {
+          closeModal("modal-detail");
+          openPolicyModal(p.id);
+        });
+        const trashBtn = $("det-trash-btn");
+        if (trashBtn) trashBtn.addEventListener("click", () => handleDoubleConfirm(
+          trashBtn,
+          "trash_" + p.id,
+          "Tap again to Trash",
+          () => movePolicyToTrash(p.id)
+        ));
+        const closeBtn = $("det-close-btn");
+        if (closeBtn) closeBtn.addEventListener("click", () => closeModal("modal-detail"));
       }
 
       /* ---------------------------------------------------------
-         12. IN-APP PDF VIEWER & 1-TAP CLOUD RESYNC
+         12. IN-APP PDF VIEWER & 1-TAP REPAIR / SYNC
          --------------------------------------------------------- */
       async function renderPdfPage() {
-        const vs = state.viewerState;
+        const { pdfDoc, pageNum, scale } = state.viewerState;
         const canvas = $("pdf-canvas");
-        if (!vs.pdfDoc || !canvas) return;
-        const page = await vs.pdfDoc.getPage(vs.pageNum);
-        const vp = page.getViewport({ scale: vs.scale });
-        canvas.width = vp.width;
-        canvas.height = vp.height;
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-        $("pdf-page-info").textContent = `Page ${vs.pageNum} / ${vs.pdfDoc.numPages}`;
-        $("pdf-prev").disabled = vs.pageNum <= 1;
-        $("pdf-next").disabled = vs.pageNum >= vs.pdfDoc.numPages;
+        const pageInfo = $("pdf-page-info");
+        if (!pdfDoc || !canvas) return;
+        const safePage = Math.max(1, Math.min(pdfDoc.numPages, Number(pageNum) || 1));
+        state.viewerState.pageNum = safePage;
+        const page = await pdfDoc.getPage(safePage);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale: scale || 1.25 });
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = Math.floor(viewport.width) + "px";
+        canvas.style.height = Math.floor(viewport.height) + "px";
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (state.viewerState.renderTask) {
+          try { state.viewerState.renderTask.cancel(); } catch (_) {}
+        }
+        const task = page.render({ canvasContext: ctx, viewport });
+        state.viewerState.renderTask = task;
+        try {
+          await task.promise;
+        } catch (err) {
+          if (err && err.name === "RenderingCancelledException") return;
+          throw err;
+        } finally {
+          if (state.viewerState.renderTask === task) state.viewerState.renderTask = null;
+        }
+        if (pageInfo) pageInfo.textContent = `Page ${safePage} / ${pdfDoc.numPages}`;
+        if ($("pdf-prev")) $("pdf-prev").disabled = safePage <= 1;
+        if ($("pdf-next")) $("pdf-next").disabled = safePage >= pdfDoc.numPages;
       }
 
-      async function openPdfViewer(policy) {
+      async function openPdfViewer(policy, forceCloudRefresh) {
         if (!policy) return;
         const livePolicy =
           state.policies.find((x) => x.id === policy.id) ||
@@ -4218,24 +4495,67 @@
         $("pdf-page-controls").classList.add("hidden");
         const loadingEl = $("pdf-loading-msg");
         loadingEl.className = "notice notice-info";
-        loadingEl.textContent = "Loading PDF from device cache / cloud sync...";
+        loadingEl.textContent = forceCloudRefresh
+          ? "Re-downloading fresh PDF copy from Cloud Sync..."
+          : "Loading & verifying PDF from device cache / cloud sync...";
         loadingEl.classList.remove("hidden");
         $("lbl-resync-pdf").classList.toggle("hidden", !canEdit());
+        $("btn-retry-pdf-cloud").classList.toggle("hidden", !cloud.user);
+        $("pdf-refetch-btn").classList.toggle("hidden", !cloud.user);
         $("modal-pdf").classList.remove("hidden");
 
         try {
-          let buf = await getPdfLocal(livePolicy.id);
-          if (!buf) buf = await fetchPdfBufferFromCloud(livePolicy);
+          let buf = null;
+          let fallbackValidLocal = null;
+
+          if (!forceCloudRefresh) {
+            const localBuf = await getPdfLocal(livePolicy.id);
+            if (localBuf) {
+              const check = inspectPdfBuffer(localBuf, livePolicy);
+              if (check.ok) {
+                buf = localBuf;
+              } else if (check.sizeMismatchOnly && check.hasEof) {
+                // Keep valid legacy copy only as fallback if cloud doesn't return a newer one
+                fallbackValidLocal = localBuf;
+                if (!cloud.user) buf = localBuf;
+              } else {
+                console.warn("Corrupted local PDF cache discarded:", check.reason);
+                state.lastPdfFetchError = check.reason;
+                await deletePdfLocal(livePolicy.id);
+              }
+            }
+          } else {
+            await deletePdfLocal(livePolicy.id);
+          }
+
+          if (!buf && cloud.user) {
+            buf = await fetchPdfBufferFromCloud(livePolicy);
+          }
+          if (!buf && fallbackValidLocal) {
+            buf = fallbackValidLocal;
+          }
+
           if (!buf || buf.byteLength === 0) {
             loadingEl.classList.add("hidden");
+            const headEl = $("pdf-missing-heading");
+            const lblTextEl = $("lbl-resync-pdf-text");
             const detailEl = $("pdf-missing-detail");
+            const isDamaged = Boolean(state.lastPdfFetchError);
+            if (headEl) {
+              headEl.textContent = isDamaged
+                ? "🛠️ Stored PDF copy is damaged — 1-tap repair"
+                : "☁️ This PDF needs a 1-time Cloud Sync";
+            }
+            if (lblTextEl) {
+              lblTextEl.textContent = isDamaged ? "Upload & Repair PDF Now" : "Upload & Sync PDF Now";
+            }
             if (detailEl) {
               if (state.lastPdfFetchError) {
-                detailEl.textContent = `Could not download this PDF from Cloud: ${state.lastPdfFetchError}. Check your internet / Firestore rules or re-upload once below.`;
+                detailEl.textContent = `Integrity check failed: ${state.lastPdfFetchError} Re-upload the original PDF once below to permanently repair it for every family phone.`;
               } else if (!cloud.user) {
                 detailEl.textContent = "You are currently in Local Offline Mode. Sign in with Google to pull Cloud-synced PDFs, or upload the PDF below for this browser.";
               } else if (!canEdit()) {
-                detailEl.textContent = "This PDF wasn't found in Cloud Sync yet (likely uploaded on an older browser). Ask Admin or an Editor to re-upload it once.";
+                detailEl.textContent = "This PDF wasn't found in Cloud Sync yet (or needs repair). Ask Admin or an Editor to re-upload the original PDF once.";
               } else {
                 detailEl.textContent = "This PDF wasn't found in Cloud Sync yet (it may exist only on the old device). Re-upload it once below and it will sync across every family phone forever.";
               }
@@ -4244,13 +4564,28 @@
             return;
           }
 
-          // Enable Download PDF immediately once bytes are loaded (works even if preview fails)
+          // Final integrity check before showing Download PDF or rendering in pdf.js
+          const finalCheck = inspectPdfBuffer(buf, livePolicy);
+          if (!finalCheck.ok && !finalCheck.sizeMismatchOnly) {
+            await deletePdfLocal(livePolicy.id);
+            loadingEl.classList.add("hidden");
+            const headEl = $("pdf-missing-heading");
+            const lblTextEl = $("lbl-resync-pdf-text");
+            const detailEl = $("pdf-missing-detail");
+            if (headEl) headEl.textContent = "🛠️ Stored PDF copy is damaged — 1-tap repair";
+            if (lblTextEl) lblTextEl.textContent = "Upload & Repair PDF Now";
+            if (detailEl) detailEl.textContent = `Blocked damaged file: ${finalCheck.reason} Re-upload the original PDF once below to repair it for all devices.`;
+            $("pdf-missing-box").classList.remove("hidden");
+            return;
+          }
+
+          // Enable Download PDF immediately once verified bytes are loaded
           state.viewerState.buffer = buf;
           $("pdf-toolbar").classList.remove("hidden");
 
           try {
             const pdfjsLib = await loadPdfJs();
-            const pdfDoc = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+            const pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
             state.viewerState.pdfDoc = pdfDoc;
             loadingEl.classList.add("hidden");
             $("pdf-page-controls").classList.remove("hidden");
@@ -4260,8 +4595,8 @@
             const isPassword = renderErr && (renderErr.name === "PasswordException" || /password/i.test(renderErr.message || ""));
             loadingEl.className = "notice notice-warn";
             loadingEl.textContent = isPassword
-              ? "🔒 This PDF is password-protected — preview isn't available here, so tap ⬇️ Download PDF above to save & open it!"
-              : `Preview unavailable (${renderErr.message}). Tap ⬇️ Download PDF above to save & open the file directly!`;
+              ? "🔒 This PDF is password-protected — preview isn't available here, so tap ⬇️ Download PDF above to save & open it with your password!"
+              : `Preview unavailable (${renderErr.message}). The file passed header/EOF checks — tap ⬇️ Download PDF above to save & open it directly, or tap 🔄 Re-fetch.`;
           }
         } catch (err) {
           loadingEl.className = "notice notice-err";
@@ -4273,26 +4608,47 @@
         if (!canEdit()) { toast("Read-only accounts cannot upload PDFs.", "warn"); return; }
         const policyId = state.viewerState.policyId;
         if (!file || !policyId) return;
+        if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+          toast("Please choose a valid PDF file.", "warn");
+          return;
+        }
         if (file.size > MAX_PDF_BYTES) { toast("PDF exceeds 5 MB limit.", "warn"); return; }
         const target = state.policies.find((p) => p.id === policyId) || state.trash.find((p) => p.id === policyId);
         if (!target) return;
         try {
+          const prevSnapshot = Object.assign({}, target);
           const buf = await file.arrayBuffer();
-          await savePdfLocal(policyId, buf);
+          const check = inspectPdfBuffer(buf, {});
+          if (!check.ok) {
+            toast("Cannot upload damaged PDF: " + check.reason, "err");
+            return;
+          }
           const meta = await syncPdfToCloud(policyId, buf, file.name);
+          await savePdfLocal(policyId, buf);
           target.hasPdf = true;
           target.pdfName = file.name;
-          target.pdfSize = file.size;
+          target.pdfSize = meta.pdfSize;
           target.pdfStorage = meta.pdfStorage;
           target.pdfChunkCount = meta.pdfChunkCount;
+          target.pdfUploadId = meta.pdfUploadId;
+          target.pdfChecksum = meta.pdfChecksum;
           target.pdfInlineB64 = meta.pdfInlineB64;
           target.updatedAt = new Date().toISOString();
-          if (cloud.user) await savePolicyDocToCloud(target);
+          if (cloud.user) {
+            await savePolicyDocToCloud(target);
+            // Safely clean up leftover old chunks AFTER saving the repaired policy doc
+            if (prevSnapshot.pdfStorage === "chunks") {
+              const keepFrom = meta.pdfStorage === "chunks" ? meta.pdfChunkCount : 0;
+              if ((Number(prevSnapshot.pdfChunkCount) || 0) > keepFrom) {
+                await deletePdfChunksFromCloud(prevSnapshot, keepFrom);
+              }
+            }
+          }
           savePoliciesLocal();
           saveTrashLocal();
-          logAudit("POLICY_PDF_SYNCED", `Uploaded & synced PDF "${file.name}" for ${target.insurer || target.category}`, policyId);
+          logAudit("POLICY_PDF_SYNCED", `Uploaded & verified PDF "${file.name}" for ${target.insurer || target.category}`, policyId);
           renderAll();
-          toast("PDF synced! It will now open on every family phone.", "ok");
+          toast("PDF verified & synced! It will now open cleanly on every phone.", "ok");
           openPdfViewer(target);
         } catch (err) {
           toast("PDF sync failed: " + err.message, "err");
@@ -4491,13 +4847,20 @@
             if (p.hasPdf) {
               prog.textContent = `Packing PDF ${i + 1} of ${allRecs.length}: ${p.insurer || "Policy"}...`;
               let buf = await getPdfLocal(p.id);
-              if (!buf) {
+              if (buf) {
+                const c = inspectPdfBuffer(buf, p);
+                if (!c.ok && !c.sizeMismatchOnly) {
+                  await deletePdfLocal(p.id);
+                  buf = null;
+                }
+              }
+              if (!buf && cloud.user) {
                 try { buf = await fetchPdfBufferFromCloud(p); } catch (_) { buf = null; }
               }
               if (buf) {
                 const last4 = String(p.policyNumber || p.id).replace(/[^a-zA-Z0-9]/g, "").slice(-4) || "0000";
                 const fname = `${sanitizeFilename(p.holderName)}_${sanitizeFilename(p.category)}_${sanitizeFilename(p.insurer)}_${last4}.pdf`;
-                pdfFolder.file(fname, buf);
+                pdfFolder.file(fname, new Uint8Array(buf.slice(0)));
                 clean.zipPdfPath = `PDFs/${fname}`;
                 pdfCount++;
               }
@@ -4647,62 +5010,133 @@
             const zipPath = raw.zipPdfPath || "";
             const clean = cleanForFirestore(Object.assign({}, raw, {
               id: (existing && existing.id) || raw.id || genId("pol"),
-              // Preserve existing cloud PDF bytes/metadata when importing JSON-only backup
+              // Preserve existing cloud PDF metadata when importing JSON-only backup
               hasPdf: Boolean(raw.hasPdf || (existing && existing.hasPdf)),
               pdfStorage: (existing && existing.pdfStorage) || raw.pdfStorage || "",
               pdfChunkCount: (existing && existing.pdfChunkCount) || raw.pdfChunkCount || 0,
-              pdfInlineB64: (existing && existing.pdfInlineB64) || null,
+              pdfUploadId: (existing && existing.pdfUploadId) || raw.pdfUploadId || "",
+              pdfChecksum: (existing && existing.pdfChecksum) || raw.pdfChecksum || "",
+              pdfSize: (existing && existing.pdfSize) || raw.pdfSize || 0,
               deletedAt: null,
               deletedBy: null,
               purgeAfter: null
             }));
             delete clean.zipPdfPath;
+            if (existing && existing.pdfInlineB64) {
+              clean.pdfInlineB64 = existing.pdfInlineB64;
+            } else if (!raw.pdfInlineB64) {
+              delete clean.pdfInlineB64;
+            }
 
             if (plan.zipObj && zipPath && plan.zipObj.file(zipPath)) {
               const buf = await plan.zipObj.file(zipPath).async("arraybuffer");
-              await savePdfLocal(clean.id, buf);
-              clean.hasPdf = true;
-              const meta = await syncPdfToCloud(clean.id, buf, clean.pdfName || zipPath.split("/").pop());
-              clean.pdfStorage = meta.pdfStorage;
-              clean.pdfChunkCount = meta.pdfChunkCount;
-              clean.pdfInlineB64 = meta.pdfInlineB64;
-              syncedPdfs++;
+              const check = inspectPdfBuffer(buf, {});
+              if (!check.ok) {
+                console.warn(`Skipped damaged backup PDF "${zipPath}":`, check.reason);
+                toast(`Skipped damaged PDF in backup: ${zipPath}`, "warn");
+              } else {
+                const meta = await syncPdfToCloud(clean.id, buf, clean.pdfName || zipPath.split("/").pop());
+                await savePdfLocal(clean.id, buf);
+                clean.hasPdf = true;
+                clean.pdfStorage = meta.pdfStorage;
+                clean.pdfChunkCount = meta.pdfChunkCount;
+                clean.pdfUploadId = meta.pdfUploadId;
+                clean.pdfChecksum = meta.pdfChecksum;
+                clean.pdfSize = meta.pdfSize;
+                clean.pdfInlineB64 = meta.pdfInlineB64;
+                syncedPdfs++;
+              }
             }
 
+            state.policies = state.policies.filter((p) => p.id !== clean.id && keyOf(p) !== k);
+            state.policies.push(clean);
+            state.trash = state.trash.filter((t) => t.id !== clean.id && keyOf(t) !== k);
             activeByKey.set(k, clean);
-            state.trash = state.trash.filter((t) => keyOf(t) !== k);
+
             if (cloud.user) {
-              try { await savePolicyDocToCloud(clean); syncedCloud++; } catch (_) {}
+              try {
+                await savePolicyDocToCloud(clean);
+                syncedCloud++;
+                if (existing && existing.pdfStorage === "chunks" && clean.pdfUploadId && clean.pdfUploadId !== existing.pdfUploadId) {
+                  const keepFrom = clean.pdfStorage === "chunks" ? clean.pdfChunkCount : 0;
+                  if ((Number(existing.pdfChunkCount) || 0) > keepFrom) {
+                    await deletePdfChunksFromCloud(existing, keepFrom);
+                  }
+                }
+              } catch (err) {
+                console.warn("Import Firestore sync warning:", err.message);
+              }
             }
             pushPolicyToSheet("upsert", clean);
           }
 
-          state.policies = Array.from(activeByKey.values());
-          plan.newTrash.forEach((raw) => {
-            const clean = cleanForFirestore(Object.assign({}, raw, { id: raw.id || genId("pol") }));
-            delete clean.zipPdfPath;
-            state.trash.push(clean);
-          });
+          // Restore missing trashed records (if present in backup)
+          for (const rawT of plan.newTrash) {
+            const kt = keyOf(rawT);
+            const cleanT = cleanForFirestore(Object.assign({}, rawT, {
+              id: rawT.id || genId("pol")
+            }));
+            delete cleanT.zipPdfPath;
+            if (!cleanT.pdfInlineB64) delete cleanT.pdfInlineB64;
+            if (plan.zipObj && rawT.zipPdfPath && plan.zipObj.file(rawT.zipPdfPath)) {
+              const buf = await plan.zipObj.file(rawT.zipPdfPath).async("arraybuffer");
+              if (inspectPdfBuffer(buf, {}).ok) {
+                const meta = await syncPdfToCloud(cleanT.id, buf, cleanT.pdfName || rawT.zipPdfPath.split("/").pop());
+                await savePdfLocal(cleanT.id, buf);
+                cleanT.hasPdf = true;
+                cleanT.pdfStorage = meta.pdfStorage;
+                cleanT.pdfChunkCount = meta.pdfChunkCount;
+                cleanT.pdfUploadId = meta.pdfUploadId;
+                cleanT.pdfChecksum = meta.pdfChecksum;
+                cleanT.pdfSize = meta.pdfSize;
+                cleanT.pdfInlineB64 = meta.pdfInlineB64;
+                syncedPdfs++;
+              }
+            }
+            state.trash.push(cleanT);
+            trashByKey.set(kt, cleanT);
+            if (cloud.user) {
+              try { await savePolicyDocToCloud(cleanT); } catch (_) {}
+            }
+          }
 
-          Object.keys(plan.incomingHistory || {}).forEach((pid) => {
-            const ex = Array.isArray(state.historyMap[pid]) ? state.historyMap[pid] : [];
-            const inc = Array.isArray(plan.incomingHistory[pid]) ? plan.incomingHistory[pid] : [];
-            const byId = new Map();
-            ex.concat(inc).forEach((rev) => { if (rev && rev.revId) byId.set(rev.revId, rev); });
-            state.historyMap[pid] = Array.from(byId.values())
-              .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))
-              .slice(0, MAX_HISTORY_PER_POLICY);
-          });
-
+          // Restore new allowlist members (Admin only)
           if (isAdmin() && plan.newMembers.length) {
             for (const m of plan.newMembers) {
               const em = String(m.email || "").trim().toLowerCase();
-              const entry = Object.assign({}, m, { email: em, role: normalizeRole(m.role, em) });
+              if (!em) continue;
+              const entry = {
+                name: m.name || em.split("@")[0],
+                email: em,
+                relation: m.relation || "Family Member",
+                role: normalizeRole(m.role, em),
+                addedAt: m.addedAt || new Date().toISOString()
+              };
               state.members.push(entry);
               if (cloud.user && cloud.db && cloud.sdk) {
-                try { await cloud.sdk.fsMod.setDoc(cloud.sdk.fsMod.doc(cloud.db, "vaults", "family", "members", em), entry); } catch (_) {}
+                try {
+                  await cloud.sdk.fsMod.setDoc(
+                    cloud.sdk.fsMod.doc(cloud.db, "vaults", "family", "members", em),
+                    entry,
+                    { merge: true }
+                  );
+                } catch (_) {}
               }
             }
+          }
+
+          // Merge per-policy edit history safely (dedupe by revId)
+          if (plan.incomingHistory && typeof plan.incomingHistory === "object") {
+            Object.keys(plan.incomingHistory).forEach((pid) => {
+              const arr = Array.isArray(plan.incomingHistory[pid]) ? plan.incomingHistory[pid] : [];
+              if (!arr.length) return;
+              const byRev = new Map();
+              (state.historyMap[pid] || []).forEach((r) => { if (r && r.revId) byRev.set(r.revId, r); });
+              arr.forEach((r) => { if (r && r.revId && !byRev.has(r.revId)) byRev.set(r.revId, r); });
+              state.historyMap[pid] = Array.from(byRev.values())
+                .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))
+                .slice(0, MAX_HISTORY_PER_POLICY);
+            });
           }
 
           savePoliciesLocal();
@@ -5023,6 +5457,7 @@
         $("btn-discard-policy").addEventListener("click", () => {
           state.policyFormDirty = false;
           state.pendingPdfFile = null;
+          state.pendingPdfBuffer = null;
           $("pol-unsaved-bar").classList.add("hidden");
           closeModal("modal-policy");
         });
@@ -5043,8 +5478,10 @@
           e.target.value = "";
           if (f) handlePdfSelectedForForm(f);
         });
-
-        // Detail modal tabs
+        $("pdf-refetch-btn").addEventListener("click", () => {
+          const p = state.policies.find((x) => x.id === state.viewerState.policyId) || state.trash.find((x) => x.id === state.viewerState.policyId);
+          if (p) openPdfViewer(p, true);
+        });
         document.querySelectorAll(".detail-tab").forEach((b) => {
           b.addEventListener("click", () => {
             state.detailTab = b.dataset.detailTab;
@@ -5052,21 +5489,46 @@
             renderDetailContent();
           });
         });
-
-        // PDF Viewer controls
-        $("pdf-prev").addEventListener("click", () => { if (state.viewerState.pageNum > 1) { state.viewerState.pageNum--; renderPdfPage(); } });
-        $("pdf-next").addEventListener("click", () => { if (state.viewerState.pdfDoc && state.viewerState.pageNum < state.viewerState.pdfDoc.numPages) { state.viewerState.pageNum++; renderPdfPage(); } });
-        $("pdf-zoom-in").addEventListener("click", () => { state.viewerState.scale = Math.min(2.5, state.viewerState.scale + 0.25); renderPdfPage(); });
-        $("pdf-zoom-out").addEventListener("click", () => { state.viewerState.scale = Math.max(0.6, state.viewerState.scale - 0.25); renderPdfPage(); });
+        $("pdf-prev").addEventListener("click", () => {
+          if (!state.viewerState.pdfDoc || state.viewerState.pageNum <= 1) return;
+          state.viewerState.pageNum--;
+          renderPdfPage().catch((err) => toast("Page render error: " + err.message, "err"));
+        });
+        $("pdf-next").addEventListener("click", () => {
+          if (!state.viewerState.pdfDoc || state.viewerState.pageNum >= state.viewerState.pdfDoc.numPages) return;
+          state.viewerState.pageNum++;
+          renderPdfPage().catch((err) => toast("Page render error: " + err.message, "err"));
+        });
+        $("pdf-zoom-out").addEventListener("click", () => {
+          if (!state.viewerState.pdfDoc) return;
+          state.viewerState.scale = Math.max(0.6, +(state.viewerState.scale - 0.25).toFixed(2));
+          renderPdfPage().catch((err) => toast("Zoom error: " + err.message, "err"));
+        });
+        $("pdf-zoom-in").addEventListener("click", () => {
+          if (!state.viewerState.pdfDoc) return;
+          state.viewerState.scale = Math.min(3.0, +(state.viewerState.scale + 0.25).toFixed(2));
+          renderPdfPage().catch((err) => toast("Zoom error: " + err.message, "err"));
+        });
+        $("btn-retry-pdf-cloud").addEventListener("click", () => {
+          const p = state.policies.find((x) => x.id === state.viewerState.policyId) || state.trash.find((x) => x.id === state.viewerState.policyId);
+          if (p) openPdfViewer(p, true);
+        });
         $("pdf-download-btn").addEventListener("click", () => {
-          if (!state.viewerState.buffer || state.viewerState.buffer.byteLength === 0) {
+          const buf = state.viewerState.buffer;
+          if (!buf || buf.byteLength === 0) {
             toast("No PDF loaded to download.", "warn");
             return;
           }
           const p = state.policies.find((x) => x.id === state.viewerState.policyId) || state.trash.find((x) => x.id === state.viewerState.policyId);
-          let fname = String((p && p.pdfName) || "policy.pdf").trim() || "policy.pdf";
+          const check = inspectPdfBuffer(buf, p || {});
+          if (!check.ok && !check.sizeMismatchOnly) {
+            toast("Stopped downloading damaged PDF: " + check.reason, "err");
+            if (p) openPdfViewer(p, true);
+            return;
+          }
+          let fname = String((p && p.pdfName) || "policy.pdf").trim().replace(/[\\/:*?"<>|\r\n]+/g, "_") || "policy.pdf";
           if (!fname.toLowerCase().endsWith(".pdf")) fname += ".pdf";
-          triggerDownload(fname, new Blob([state.viewerState.buffer.slice(0)], { type: "application/pdf" }), "application/pdf");
+          triggerDownload(fname, new Blob([new Uint8Array(buf.slice(0))], { type: "application/pdf" }), "application/pdf");
           toast(`Downloading ${fname}...`, "ok");
         });
         $("input-resync-pdf").addEventListener("change", (e) => {
