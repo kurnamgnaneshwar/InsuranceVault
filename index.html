@@ -1645,12 +1645,14 @@
         </button>
       </div>
       <div class="modal-body" style="align-items:center; background:var(--surface-alt);">
-        <div id="pdf-toolbar" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:center; width:100%;">
-          <button type="button" id="pdf-prev" class="btn btn-soft btn-xs">← Prev</button>
-          <span id="pdf-page-info" style="font-size:12.5px; font-weight:800;">Page 1 / 1</span>
-          <button type="button" id="pdf-next" class="btn btn-soft btn-xs">Next →</button>
-          <button type="button" id="pdf-zoom-out" class="btn btn-soft btn-xs">−</button>
-          <button type="button" id="pdf-zoom-in" class="btn btn-soft btn-xs">+</button>
+        <div id="pdf-toolbar" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:center; width:100%;">
+          <div id="pdf-page-controls" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:center;">
+            <button type="button" id="pdf-prev" class="btn btn-soft btn-xs">← Prev</button>
+            <span id="pdf-page-info" style="font-size:12.5px; font-weight:800;">Page 1 / 1</span>
+            <button type="button" id="pdf-next" class="btn btn-soft btn-xs">Next →</button>
+            <button type="button" id="pdf-zoom-out" class="btn btn-soft btn-xs">−</button>
+            <button type="button" id="pdf-zoom-in" class="btn btn-soft btn-xs">+</button>
+          </div>
           <button type="button" id="pdf-download-btn" class="btn btn-primary btn-xs">⬇️ Download PDF</button>
         </div>
 
@@ -1659,7 +1661,7 @@
         <!-- Shown if legacy PDF is not yet synced to cloud -->
         <div id="pdf-missing-box" class="notice notice-warn hidden" style="width:100%; text-align:center; padding:22px;">
           <div style="font-size:15px; font-weight:900; margin-bottom:6px;">☁️ This PDF needs a 1-time Cloud Sync</div>
-          <div style="font-size:12.5px; margin-bottom:14px;">Re-upload it once below and it will sync securely across every family phone forever.</div>
+          <div id="pdf-missing-detail" style="font-size:12.5px; margin-bottom:14px;">Re-upload it once below and it will sync securely across every family phone forever.</div>
           <label id="lbl-resync-pdf" class="btn btn-primary btn-sm" style="cursor:pointer;">
             Upload &amp; Sync PDF Now
             <input id="input-resync-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
@@ -1793,6 +1795,7 @@
         policyFormSnapshot: "",
         pendingImport: null,
         viewerState: { policyId: null, pdfDoc: null, pageNum: 1, scale: 1.25, buffer: null },
+        lastPdfFetchError: "",
         forgotEmail: "",
         confirmTimers: new Map(),
         idleTimer: null
@@ -1962,6 +1965,8 @@
         const copy = Object.assign({}, policy);
         delete copy.pdfInlineB64;
         delete copy.pdfDataB64;
+        delete copy.pdfBase64;
+        delete copy.pdfData;
         delete copy.zipPdfPath;
         return copy;
       }
@@ -2015,10 +2020,13 @@
         const a = document.createElement("a");
         a.href = url;
         a.download = filename;
+        a.rel = "noopener";
+        a.style.display = "none";
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        // Keep object URL alive longer so Mobile Chrome finishes saving larger PDFs
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
       }
 
       function showAuthAlert(msg, type) {
@@ -2127,9 +2135,13 @@
           let buf = null;
           if (val instanceof ArrayBuffer) buf = val;
           else if (val instanceof Blob) buf = await val.arrayBuffer();
-          else if (val.buffer instanceof ArrayBuffer) buf = val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
-          if (buf) state.pdfMemoryCache.set(policyId, buf.slice(0));
-          return buf;
+          else if (typeof val === "string") buf = base64ToArrayBuffer(val);
+          else if (ArrayBuffer.isView(val)) buf = val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
+          if (buf && buf.byteLength > 0) {
+            state.pdfMemoryCache.set(policyId, buf.slice(0));
+            return buf;
+          }
+          return null;
         } catch (err) {
           console.warn("IndexedDB read warning:", err.message);
           return null;
@@ -2160,7 +2172,14 @@
       }
 
       function base64ToArrayBuffer(b64) {
-        const binary = atob(String(b64 || ""));
+        let clean = String(b64 || "").trim();
+        const commaIdx = clean.indexOf(",");
+        if (clean.startsWith("data:") && commaIdx >= 0) {
+          clean = clean.slice(commaIdx + 1);
+        }
+        clean = clean.replace(/\s+/g, "");
+        if (!clean) return null;
+        const binary = atob(clean);
         const len = binary.length;
         const bytes = new Uint8Array(len);
         for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
@@ -2509,25 +2528,108 @@
       }
 
       async function fetchPdfBufferFromCloud(policy) {
-        if (!policy) return null;
-        if (policy.pdfInlineB64) {
-          const buf = base64ToArrayBuffer(policy.pdfInlineB64);
-          await savePdfLocal(policy.id, buf);
-          return buf;
-        }
-        if (policy.pdfStorage === "chunks" && Number(policy.pdfChunkCount) > 0 && cloud.user && cloud.db && cloud.sdk) {
-          const { doc, getDoc } = cloud.sdk.fsMod;
-          const total = Number(policy.pdfChunkCount);
-          const parts = [];
-          for (let i = 0; i < total; i++) {
-            const snap = await getDoc(doc(cloud.db, "vaults", "family", "pdfChunks", `${policy.id}_${i}`));
-            if (!snap.exists()) return null;
-            parts.push(String((snap.data() && snap.data().data) || ""));
+        state.lastPdfFetchError = "";
+        if (!policy || !policy.id) return null;
+
+        const pickInlineB64 = (obj) => {
+          if (!obj) return "";
+          return obj.pdfInlineB64 || obj.pdfDataB64 || obj.pdfBase64 || obj.pdfData || "";
+        };
+
+        // 1. Fast check on in-memory policy object (supports legacy base64 field names)
+        let inlineB64 = pickInlineB64(policy);
+        if (inlineB64) {
+          try {
+            const buf = base64ToArrayBuffer(inlineB64);
+            if (buf && buf.byteLength > 0) {
+              await savePdfLocal(policy.id, buf);
+              return buf;
+            }
+          } catch (err) {
+            state.lastPdfFetchError = "Stored PDF data could not be decoded: " + err.message;
           }
-          const buf = base64ToArrayBuffer(parts.join(""));
-          await savePdfLocal(policy.id, buf);
-          return buf;
         }
+
+        if (!cloud.user || !cloud.db || !cloud.sdk) return null;
+        const { doc, getDoc, collection, getDocs } = cloud.sdk.fsMod;
+
+        // 2. Fetch fresh Firestore policy doc in case local/cached copy was stale
+        let activeMeta = policy;
+        try {
+          const freshSnap = await getDoc(doc(cloud.db, "vaults", "family", "policies", policy.id));
+          if (freshSnap.exists()) {
+            activeMeta = Object.assign({ id: freshSnap.id }, freshSnap.data() || {});
+            inlineB64 = pickInlineB64(activeMeta);
+            if (inlineB64) {
+              const buf = base64ToArrayBuffer(inlineB64);
+              if (buf && buf.byteLength > 0) {
+                await savePdfLocal(policy.id, buf);
+                return buf;
+              }
+            }
+          }
+        } catch (err) {
+          state.lastPdfFetchError = err.message || "Could not read policy document from Cloud.";
+          console.warn("Fresh policy fetch warning:", err.message);
+        }
+
+        // 3. Direct chunked read for large PDFs (up to 5 MB)
+        const total = Number(activeMeta.pdfChunkCount || policy.pdfChunkCount || 0);
+        if (total > 0) {
+          try {
+            const parts = [];
+            let complete = true;
+            for (let i = 0; i < total; i++) {
+              const snap = await getDoc(doc(cloud.db, "vaults", "family", "pdfChunks", `${policy.id}_${i}`));
+              if (!snap.exists()) { complete = false; break; }
+              const d = snap.data() || {};
+              parts.push(String(d.data || d.chunk || d.b64 || ""));
+            }
+            if (complete) {
+              const buf = base64ToArrayBuffer(parts.join(""));
+              if (buf && buf.byteLength > 0) {
+                await savePdfLocal(policy.id, buf);
+                return buf;
+              }
+            }
+          } catch (err) {
+            state.lastPdfFetchError = err.message || "Could not read chunked PDF from Cloud.";
+            console.warn("Direct chunk fetch warning:", err.message);
+          }
+        }
+
+        // 4. Fallback scan of pdfChunks (recovers legacy/unindexed chunk IDs)
+        try {
+          const allChunks = await getDocs(collection(cloud.db, "vaults", "family", "pdfChunks"));
+          const matched = [];
+          const prefix = policy.id + "_";
+          allChunks.forEach((docSnap) => {
+            const d = docSnap.data() || {};
+            if (d.policyId === policy.id || docSnap.id.startsWith(prefix)) {
+              const tailMatch = docSnap.id.match(/(\d+)$/);
+              const idx = Number.isFinite(Number(d.index))
+                ? Number(d.index)
+                : (Number.isFinite(Number(d.chunkIndex))
+                  ? Number(d.chunkIndex)
+                  : (tailMatch ? Number(tailMatch[1]) : 0));
+              matched.push({ idx, text: String(d.data || d.chunk || d.b64 || "") });
+            }
+          });
+          if (matched.length > 0) {
+            matched.sort((a, b) => a.idx - b.idx);
+            const buf = base64ToArrayBuffer(matched.map((x) => x.text).join(""));
+            if (buf && buf.byteLength > 0) {
+              await savePdfLocal(policy.id, buf);
+              return buf;
+            }
+          }
+        } catch (err) {
+          if (!state.lastPdfFetchError) {
+            state.lastPdfFetchError = err.message || "Cloud PDF chunks could not be accessed (check Firestore rules).";
+          }
+          console.warn("Chunk scan fallback warning:", err.message);
+        }
+
         return null;
       }
 
@@ -3718,7 +3820,7 @@
             pdfSize: prev ? (prev.pdfSize || 0) : 0,
             pdfStorage: prev ? (prev.pdfStorage || "") : "",
             pdfChunkCount: prev ? (prev.pdfChunkCount || 0) : 0,
-            pdfInlineB64: prev && prev.pdfInlineB64 ? prev.pdfInlineB64 : null,
+            pdfInlineB64: prev ? (prev.pdfInlineB64 || prev.pdfDataB64 || prev.pdfBase64 || null) : null,
             deletedAt: null,
             deletedBy: null,
             purgeAfter: null,
@@ -4102,34 +4204,68 @@
 
       async function openPdfViewer(policy) {
         if (!policy) return;
-        state.viewerState = { policyId: policy.id, pdfDoc: null, pageNum: 1, scale: 1.25, buffer: null };
-        $("pdf-viewer-title").textContent = `${policy.insurer || "Policy"} — ${policy.pdfName || "Document.pdf"}`;
-        $("pdf-viewer-sub").textContent = `${policy.holderName || ""} • ${policy.policyNumber || ""}`;
+        const livePolicy =
+          state.policies.find((x) => x.id === policy.id) ||
+          state.trash.find((x) => x.id === policy.id) ||
+          policy;
+
+        state.viewerState = { policyId: livePolicy.id, pdfDoc: null, pageNum: 1, scale: 1.25, buffer: null };
+        $("pdf-viewer-title").textContent = `${livePolicy.insurer || "Policy"} — ${livePolicy.pdfName || "Document.pdf"}`;
+        $("pdf-viewer-sub").textContent = `${livePolicy.holderName || ""} • ${livePolicy.policyNumber || ""}`;
         $("pdf-canvas").classList.add("hidden");
         $("pdf-missing-box").classList.add("hidden");
-        $("pdf-loading-msg").classList.remove("hidden");
-        $("pdf-loading-msg").textContent = "Loading PDF from device cache / cloud sync...";
+        $("pdf-toolbar").classList.add("hidden");
+        $("pdf-page-controls").classList.add("hidden");
+        const loadingEl = $("pdf-loading-msg");
+        loadingEl.className = "notice notice-info";
+        loadingEl.textContent = "Loading PDF from device cache / cloud sync...";
+        loadingEl.classList.remove("hidden");
         $("lbl-resync-pdf").classList.toggle("hidden", !canEdit());
         $("modal-pdf").classList.remove("hidden");
 
         try {
-          let buf = await getPdfLocal(policy.id);
-          if (!buf) buf = await fetchPdfBufferFromCloud(policy);
-          if (!buf) {
-            $("pdf-loading-msg").classList.add("hidden");
+          let buf = await getPdfLocal(livePolicy.id);
+          if (!buf) buf = await fetchPdfBufferFromCloud(livePolicy);
+          if (!buf || buf.byteLength === 0) {
+            loadingEl.classList.add("hidden");
+            const detailEl = $("pdf-missing-detail");
+            if (detailEl) {
+              if (state.lastPdfFetchError) {
+                detailEl.textContent = `Could not download this PDF from Cloud: ${state.lastPdfFetchError}. Check your internet / Firestore rules or re-upload once below.`;
+              } else if (!cloud.user) {
+                detailEl.textContent = "You are currently in Local Offline Mode. Sign in with Google to pull Cloud-synced PDFs, or upload the PDF below for this browser.";
+              } else if (!canEdit()) {
+                detailEl.textContent = "This PDF wasn't found in Cloud Sync yet (likely uploaded on an older browser). Ask Admin or an Editor to re-upload it once.";
+              } else {
+                detailEl.textContent = "This PDF wasn't found in Cloud Sync yet (it may exist only on the old device). Re-upload it once below and it will sync across every family phone forever.";
+              }
+            }
             $("pdf-missing-box").classList.remove("hidden");
             return;
           }
+
+          // Enable Download PDF immediately once bytes are loaded (works even if preview fails)
           state.viewerState.buffer = buf;
-          const pdfjsLib = await loadPdfJs();
-          const pdfDoc = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
-          state.viewerState.pdfDoc = pdfDoc;
-          $("pdf-loading-msg").classList.add("hidden");
-          $("pdf-canvas").classList.remove("hidden");
-          await renderPdfPage();
+          $("pdf-toolbar").classList.remove("hidden");
+
+          try {
+            const pdfjsLib = await loadPdfJs();
+            const pdfDoc = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+            state.viewerState.pdfDoc = pdfDoc;
+            loadingEl.classList.add("hidden");
+            $("pdf-page-controls").classList.remove("hidden");
+            $("pdf-canvas").classList.remove("hidden");
+            await renderPdfPage();
+          } catch (renderErr) {
+            const isPassword = renderErr && (renderErr.name === "PasswordException" || /password/i.test(renderErr.message || ""));
+            loadingEl.className = "notice notice-warn";
+            loadingEl.textContent = isPassword
+              ? "🔒 This PDF is password-protected — preview isn't available here, so tap ⬇️ Download PDF above to save & open it!"
+              : `Preview unavailable (${renderErr.message}). Tap ⬇️ Download PDF above to save & open the file directly!`;
+          }
         } catch (err) {
-          $("pdf-loading-msg").className = "notice notice-err";
-          $("pdf-loading-msg").textContent = "Could not render PDF: " + err.message;
+          loadingEl.className = "notice notice-err";
+          loadingEl.textContent = "Could not load PDF: " + err.message;
         }
       }
 
@@ -4923,9 +5059,15 @@
         $("pdf-zoom-in").addEventListener("click", () => { state.viewerState.scale = Math.min(2.5, state.viewerState.scale + 0.25); renderPdfPage(); });
         $("pdf-zoom-out").addEventListener("click", () => { state.viewerState.scale = Math.max(0.6, state.viewerState.scale - 0.25); renderPdfPage(); });
         $("pdf-download-btn").addEventListener("click", () => {
-          if (!state.viewerState.buffer) { toast("No PDF loaded to download.", "warn"); return; }
+          if (!state.viewerState.buffer || state.viewerState.buffer.byteLength === 0) {
+            toast("No PDF loaded to download.", "warn");
+            return;
+          }
           const p = state.policies.find((x) => x.id === state.viewerState.policyId) || state.trash.find((x) => x.id === state.viewerState.policyId);
-          triggerDownload((p && p.pdfName) || "policy.pdf", new Blob([state.viewerState.buffer], { type: "application/pdf" }), "application/pdf");
+          let fname = String((p && p.pdfName) || "policy.pdf").trim() || "policy.pdf";
+          if (!fname.toLowerCase().endsWith(".pdf")) fname += ".pdf";
+          triggerDownload(fname, new Blob([state.viewerState.buffer.slice(0)], { type: "application/pdf" }), "application/pdf");
+          toast(`Downloading ${fname}...`, "ok");
         });
         $("input-resync-pdf").addEventListener("change", (e) => {
           const f = e.target.files && e.target.files[0];
