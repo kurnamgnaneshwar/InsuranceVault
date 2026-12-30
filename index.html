@@ -522,7 +522,22 @@
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
+      max-width: 100%;
+      text-align: left;
       transition: transform 0.12s ease, border-color 0.15s ease;
+    }
+    .circle-chip:hover { transform: translateY(-1px); border-color: var(--primary); }
+    .circle-chip.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+    .circle-av {
+      width: 24px; height: 24px; border-radius: 999px;
+      background: linear-gradient(135deg, #4f46e5, #0ea5e9);
+      color: #ffffff; font-size: 10px; font-weight: 900;
+      display: grid; place-items: center;
+      flex-shrink: 0;
     }
     .circle-chip:hover { transform: translateY(-1px); border-color: var(--primary); }
     .circle-chip.active {
@@ -3340,7 +3355,8 @@
         const strip = $("family-circle-strip");
         const chips = [`<button type="button" class="circle-chip ${selHolder === "" ? "active" : ""}" data-holder=""><span class="circle-av">★</span>All (${total})</button>`];
         Object.keys(counts).sort().forEach((h) => {
-          chips.push(`<button type="button" class="circle-chip ${selHolder === h ? "active" : ""}" data-holder="${esc(h)}"><span class="circle-av">${esc(initialsOf(h))}</span>${esc(h.split(" ")[0])} (${counts[h]})</button>`);
+          // Display full holder name instead of only the first word
+          chips.push(`<button type="button" class="circle-chip ${selHolder === h ? "active" : ""}" data-holder="${esc(h)}"><span class="circle-av">${esc(initialsOf(h))}</span><span>${esc(h)} (${counts[h]})</span></button>`);
         });
         strip.innerHTML = `<span style="font-size:11.5px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;">👨‍👩‍👧‍👦 Quick Circle:</span>` + chips.join("");
         strip.querySelectorAll(".circle-chip").forEach((btn) => {
